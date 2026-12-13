@@ -3,11 +3,15 @@ import { getSessionCookie } from "better-auth/cookies";
 
 /**
  * Cheap first gate: no session cookie means send them to the intro/sign-in screen.
+ * Invite links are remembered so sign-in brings them straight back.
  * Pages still verify the session properly on the server (see lib/session.ts).
  */
 export function proxy(request: NextRequest) {
   if (!getSessionCookie(request)) {
-    return NextResponse.redirect(new URL("/welcome", request.url));
+    const url = new URL("/welcome", request.url);
+    const { pathname } = request.nextUrl;
+    if (pathname.startsWith("/join/")) url.searchParams.set("next", pathname);
+    return NextResponse.redirect(url);
   }
   return NextResponse.next();
 }

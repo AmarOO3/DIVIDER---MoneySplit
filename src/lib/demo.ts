@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { remapSplit } from "./schema";
 import { computeShares, type SplitInput } from "./splits";
 
 const daysAgo = (n: number) => {
@@ -10,31 +11,39 @@ const rs = (rupees: number) => Math.round(rupees * 100);
 
 /**
  * Fills one account with three demo groups covering every split type.
- * Used by "Try the demo"; the account must already have its "me" row.
+ * Used by "Try the demo"; the account must already have its profile.
+ * The guest is the admin of every group; the friends are placeholder names.
  */
-export function seedDemo(ownerId: string) {
+export function seedDemo(userId: string) {
   db.transaction(() => {
-    const meRow = db.prepare("SELECT id FROM people WHERE owner_id = ? AND is_me = 1").get(ownerId) as
-      | { id: number }
-      | undefined;
-    if (!meRow) throw new Error("seedDemo: account has no profile row");
-    const me = meRow.id;
-    db.prepare("UPDATE people SET name = 'Arjun', onboarded = 1 WHERE id = ?").run(me);
+    const res = db.prepare("UPDATE profiles SET name = 'Arjun', onboarded = 1 WHERE user_id = ?").run(userId);
+    if (res.changes === 0) throw new Error("seedDemo: account has no profile");
 
-    const person = (name: string) =>
-      Number(db.prepare("INSERT INTO people (owner_id, name) VALUES (?, ?)").run(ownerId, name).lastInsertRowid);
-    const [rahul, priya, aman, neha, kabir] = ["Rahul", "Priya", "Aman", "Neha", "Kabir"].map(person);
+    // People are per group; these markers are swapped for real member ids below.
+    const ME = -1;
+    const [rahul, priya, aman, neha, kabir] = [-2, -3, -4, -5, -6];
+    const names = new Map([[rahul, "Rahul"], [priya, "Priya"], [aman, "Aman"], [neha, "Neha"], [kabir, "Kabir"]]);
+    const me = ME;
+    let ids = new Map<number, number>();
+    const m = (marker: number) => ids.get(marker)!;
 
     const group = (name: string, emoji: string, members: number[], simplify = true) => {
       const id = Number(
         db
-          .prepare("INSERT INTO expense_groups (owner_id, name, emoji, simplify) VALUES (?, ?, ?, ?)")
-          .run(ownerId, name, emoji, simplify ? 1 : 0).lastInsertRowid,
+          .prepare("INSERT INTO expense_groups (created_by, name, emoji, simplify) VALUES (?, ?, ?, ?)")
+          .run(userId, name, emoji, simplify ? 1 : 0).lastInsertRowid,
       );
-      const add = db.prepare("INSERT INTO group_members (group_id, person_id) VALUES (?, ?)");
-      members.forEach((p) => add.run(id, p));
+      const add = db.prepare("INSERT INTO members (group_id, name, user_id) VALUES (?, ?, ?)");
+      ids = new Map(
+        members.map((p) => [
+          p,
+          Number((p === ME ? add.run(id, "Arjun", userId) : add.run(id, names.get(p)!, null)).lastInsertRowid),
+        ]),
+      );
       return id;
     };
+    // Swaps the markers inside a split for this group's member ids.
+    const real = (split: SplitInput): SplitInput => remapSplit(split, m);
 
     const expense = (
       groupId: number,
@@ -44,13 +53,15 @@ export function seedDemo(ownerId: string) {
       split: SplitInput,
       ago: number,
     ) => {
+      split = real(split);
+      payerId = m(payerId);
       const shares = computeShares(amount, split, payerId);
       const id = Number(
         db
           .prepare(
-            "INSERT INTO expenses (group_id, description, amount, split_type, split_input, spent_on) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO expenses (group_id, description, amount, split_type, split_input, spent_on, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
           )
-          .run(groupId, description, amount, split.type, JSON.stringify(split), daysAgo(ago)).lastInsertRowid,
+          .run(groupId, description, amount, split.type, JSON.stringify(split), daysAgo(ago), userId).lastInsertRowid,
       );
       db.prepare("INSERT INTO expense_payers (expense_id, person_id, amount) VALUES (?, ?, ?)").run(id, payerId, amount);
       const addShare = db.prepare("INSERT INTO expense_shares (expense_id, person_id, amount) VALUES (?, ?, ?)");
@@ -59,8 +70,8 @@ export function seedDemo(ownerId: string) {
 
     const settle = (groupId: number, fromId: number, toId: number, amount: number, ago: number) =>
       db
-        .prepare("INSERT INTO settlements (group_id, from_id, to_id, amount, paid_on) VALUES (?, ?, ?, ?, ?)")
-        .run(groupId, fromId, toId, amount, daysAgo(ago));
+        .prepare("INSERT INTO settlements (group_id, from_id, to_id, amount, paid_on, created_by) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(groupId, m(fromId), m(toId), amount, daysAgo(ago), userId);
 
     // Goa trip: equal, shares and itemized splits, plus a settle-up.
     const goa = group("Goa Trip", "🏖️", [me, rahul, priya]);

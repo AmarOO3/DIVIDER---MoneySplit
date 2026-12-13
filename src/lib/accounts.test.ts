@@ -3,13 +3,14 @@ import { db } from "./db";
 import { cleanupExpiredDemos, deleteOwnerData, DEMO_TTL_MS } from "./accounts";
 import { seedDemo } from "./demo";
 import {
-  ensureMe,
+  ensureProfile,
   getExpense,
   getGroup,
   getGroupLedger,
   getOverview,
+  getProfile,
+  listFriends,
   listGroups,
-  listPeople,
 } from "./queries";
 
 // Minimal stand-in for Better Auth's tables (the real ones come from `npm run db:migrate`).
@@ -28,7 +29,7 @@ function makeAccount(id: string, { anonymous = false, ageMs = 0 } = {}) {
     anonymous ? 1 : 0,
   );
   db.prepare(`INSERT INTO "session" (id, userId) VALUES (?, ?)`).run(`s-${id}`, id);
-  ensureMe(id, "You", null);
+  ensureProfile(id, "You", null);
   seedDemo(id);
 }
 
@@ -38,12 +39,12 @@ describe("per-account data", () => {
     makeAccount("bob");
   });
 
-  it("each account sees only its own groups and people", () => {
+  it("each account sees only its own groups and friends", () => {
     expect(listGroups("alice")).toHaveLength(3);
     expect(listGroups("bob")).toHaveLength(3);
     const aliceGroupIds = new Set(listGroups("alice").map((g) => g.id));
     expect(listGroups("bob").some((g) => aliceGroupIds.has(g.id))).toBe(false);
-    expect(listPeople("alice")).toHaveLength(6); // me + 5 friends
+    expect(listFriends("alice").map((f) => f.name)).toEqual(["Aman", "Kabir", "Neha", "Priya", "Rahul"]);
   });
 
   it("can't open another account's group or expense by id", () => {
@@ -69,7 +70,7 @@ describe("per-account data", () => {
     makeAccount("carol");
     deleteOwnerData("carol");
     expect(listGroups("carol")).toHaveLength(0);
-    expect(listPeople("carol")).toHaveLength(0);
+    expect(getProfile("carol")).toBeNull();
     expect(listGroups("alice")).toHaveLength(3);
   });
 });

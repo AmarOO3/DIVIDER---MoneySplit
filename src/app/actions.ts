@@ -5,12 +5,23 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { cleanupExpiredDemos } from "@/lib/accounts";
 import { seedDemo } from "@/lib/demo";
-import { getGroup, getMembers, listGroups } from "@/lib/queries";
+import {
+  addPeopleToGroup,
+  createGroupFor,
+  getOrCreateInviteToken,
+  joinByInvite,
+  leaveGroup as leave,
+  MembershipError,
+  removeMember as remove,
+  resetInviteToken,
+} from "@/lib/membership";
+import { can } from "@/lib/permissions";
+import { getExpense, getGroup, getMembers, listGroups } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 import { computeShares, splitPersonIds, SplitError, type SplitInput } from "@/lib/splits";
 
-// Every action re-checks the session and that each id sent from the browser
-// belongs to the signed-in account. Never trust ids from the client.
+// Every action re-checks the session, that the user is in the group, and what
+// their role allows (lib/permissions.ts). Never trust ids from the client.
 
 export type ActionResult = { error: string } | undefined;
 
@@ -20,25 +31,14 @@ function refreshAll() {
   revalidatePath("/", "layout");
 }
 
-/** Keeps only person ids owned by this account. */
-function ownPersonIds(ownerId: string, ids: number[]): number[] {
-  const check = db.prepare("SELECT 1 FROM people WHERE id = ? AND owner_id = ?");
-  return ids.filter((id) => Number.isInteger(id) && check.get(id, ownerId));
-}
-
-/** Finds this account's people by name (case-insensitive) or creates them. Returns their ids. */
-function upsertPeople(ownerId: string, names: string[]): number[] {
-  const find = db.prepare(
-    "SELECT id FROM people WHERE owner_id = ? AND name = ? COLLATE NOCASE AND is_me = 0",
-  );
-  const insert = db.prepare("INSERT INTO people (owner_id, name) VALUES (?, ?)");
-  return names
-    .map((n) => n.trim().slice(0, 40))
-    .filter(Boolean)
-    .map((name) => {
-      const row = find.get(ownerId, name) as { id: number } | undefined;
-      return row ? row.id : Number(insert.run(ownerId, name).lastInsertRowid);
-    });
+/** Runs a membership rule; turns its error into a message for the form. */
+function attempt(fn: () => void): ActionResult {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof MembershipError) return { error: e.message };
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------- groups
@@ -49,27 +49,17 @@ export async function createGroup(input: {
   memberIds: number[];
   newMemberNames: string[];
 }): Promise<ActionResult> {
-  const { userId, me } = await requireUser();
-  const name = input.name.trim();
-  if (!name) return { error: "Give the group a name" };
-  if (name.length > 60) return { error: "That name is a bit long" };
-
-  const groupId = db.transaction(() => {
-    const id = Number(
-      db
-        .prepare("INSERT INTO expense_groups (owner_id, name, emoji) VALUES (?, ?, ?)")
-        .run(userId, name, (input.emoji || "🍕").slice(0, 8)).lastInsertRowid,
-    );
-    const ids = new Set([
-      me.id,
-      ...ownPersonIds(userId, input.memberIds),
-      ...upsertPeople(userId, input.newMemberNames),
-    ]);
-    const add = db.prepare("INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?, ?)");
-    ids.forEach((pid) => add.run(id, pid));
-    return id;
-  })();
-
+  const { userId } = await requireUser();
+  let groupId = 0;
+  const res = attempt(() => {
+    groupId = createGroupFor(userId, {
+      name: input.name,
+      emoji: input.emoji,
+      friendMemberIds: input.memberIds,
+      newNames: input.newMemberNames,
+    });
+  });
+  if (res) return res;
   refreshAll();
   redirect(`/groups/${groupId}`);
 }
@@ -80,30 +70,82 @@ export async function addMembers(input: {
   newMemberNames: string[];
 }): Promise<ActionResult> {
   const { userId } = await requireUser();
-  if (!getGroup(userId, input.groupId)) return { error: "Group not found" };
-  db.transaction(() => {
-    const ids = [...ownPersonIds(userId, input.memberIds), ...upsertPeople(userId, input.newMemberNames)];
-    const add = db.prepare("INSERT OR IGNORE INTO group_members (group_id, person_id) VALUES (?, ?)");
-    ids.forEach((pid) => add.run(input.groupId, pid));
-  })();
+  const res = attempt(() => addPeopleToGroup(userId, input.groupId, input.memberIds, input.newMemberNames));
   refreshAll();
+  return res;
 }
 
 export async function setSimplify(groupId: number, simplify: boolean): Promise<void> {
   const { userId } = await requireUser();
-  db.prepare("UPDATE expense_groups SET simplify = ? WHERE id = ? AND owner_id = ?").run(
-    simplify ? 1 : 0,
-    groupId,
-    userId,
-  );
+  const group = getGroup(userId, groupId);
+  if (group && can("toggleSimplify", { userId, createdBy: group.createdBy })) {
+    db.prepare("UPDATE expense_groups SET simplify = ? WHERE id = ?").run(simplify ? 1 : 0, groupId);
+  }
   refreshAll();
 }
 
 export async function deleteGroup(groupId: number): Promise<void> {
   const { userId } = await requireUser();
-  db.prepare("DELETE FROM expense_groups WHERE id = ? AND owner_id = ?").run(groupId, userId);
+  const group = getGroup(userId, groupId);
+  if (group && can("deleteGroup", { userId, createdBy: group.createdBy })) {
+    db.prepare("DELETE FROM expense_groups WHERE id = ?").run(groupId);
+  }
   refreshAll();
   redirect("/groups");
+}
+
+// --------------------------------------------------------------- sharing
+
+/** The group's invite token (created on first use). The browser builds the link from it. */
+export async function getInviteToken(groupId: number): Promise<{ token?: string; error?: string }> {
+  const { userId, isGuest } = await requireUser();
+  try {
+    const token = getOrCreateInviteToken(userId, groupId, isGuest);
+    refreshAll();
+    return { token };
+  } catch (e) {
+    if (e instanceof MembershipError) return { error: e.message };
+    throw e;
+  }
+}
+
+export async function resetInvite(groupId: number): Promise<{ token?: string; error?: string }> {
+  const { userId, isGuest } = await requireUser();
+  try {
+    const token = resetInviteToken(userId, groupId, isGuest);
+    refreshAll();
+    return { token };
+  } catch (e) {
+    if (e instanceof MembershipError) return { error: e.message };
+    throw e;
+  }
+}
+
+export async function joinGroup(token: string, claimMemberId: number | null): Promise<ActionResult> {
+  const { userId, isGuest } = await requireUser();
+  if (isGuest) return { error: "Sign in with Google to join a group" };
+  let groupId = 0;
+  const res = attempt(() => {
+    groupId = joinByInvite(userId, token, claimMemberId);
+  });
+  if (res) return res;
+  refreshAll();
+  redirect(`/groups/${groupId}`);
+}
+
+export async function leaveGroup(groupId: number): Promise<ActionResult> {
+  const { userId } = await requireUser();
+  const res = attempt(() => leave(userId, groupId));
+  if (res) return res;
+  refreshAll();
+  redirect("/groups");
+}
+
+export async function removeMember(groupId: number, memberId: number): Promise<ActionResult> {
+  const { userId } = await requireUser();
+  const res = attempt(() => remove(userId, groupId, memberId));
+  refreshAll();
+  return res;
 }
 
 // -------------------------------------------------------------- expenses
@@ -121,9 +163,19 @@ export async function saveExpense(input: {
   const description = input.description.trim().slice(0, 80);
   if (!description) return { error: "What was this for?" };
   if (!isDate(input.date)) return { error: "Pick a valid date" };
-  if (!getGroup(userId, input.groupId)) return { error: "Group not found" };
+  const group = getGroup(userId, input.groupId);
+  if (!group) return { error: "Group not found" };
 
-  const memberIds = new Set(getMembers(input.groupId).map((m) => m.id));
+  if (input.id) {
+    const existing = getExpense(userId, input.id);
+    if (!existing || existing.groupId !== group.id) return { error: "Expense not found" };
+    if (!can("editEntry", { userId, createdBy: group.createdBy, entryCreatedBy: existing.createdBy })) {
+      return { error: "Only the person who added this, or the group admin, can change it" };
+    }
+  }
+
+  // Past members stay valid on old expenses (their history is kept).
+  const memberIds = new Set(getMembers(group.id, userId).map((m) => m.id));
   if (!memberIds.has(input.payerId)) return { error: "The payer must be in this group" };
   if (splitPersonIds(input.split).some((id) => !memberIds.has(id))) {
     return { error: "Everyone in the split must be in this group" };
@@ -141,24 +193,20 @@ export async function saveExpense(input: {
     let id = input.id;
     const splitJson = JSON.stringify(input.split);
     if (id) {
-      // The group_id check (group already verified as ours) stops editing another account's expense.
-      const res = db
-        .prepare(
-          `UPDATE expenses SET description = ?, amount = ?, split_type = ?, split_input = ?, spent_on = ?
-           WHERE id = ? AND group_id = ?`,
-        )
-        .run(description, input.amount, input.split.type, splitJson, input.date, id, input.groupId);
-      if (res.changes === 0) throw new Error("Expense not found");
+      db.prepare(
+        `UPDATE expenses SET description = ?, amount = ?, split_type = ?, split_input = ?, spent_on = ?
+         WHERE id = ? AND group_id = ?`,
+      ).run(description, input.amount, input.split.type, splitJson, input.date, id, group.id);
       db.prepare("DELETE FROM expense_payers WHERE expense_id = ?").run(id);
       db.prepare("DELETE FROM expense_shares WHERE expense_id = ?").run(id);
     } else {
       id = Number(
         db
           .prepare(
-            `INSERT INTO expenses (group_id, description, amount, split_type, split_input, spent_on)
-             VALUES (?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO expenses (group_id, description, amount, split_type, split_input, spent_on, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(input.groupId, description, input.amount, input.split.type, splitJson, input.date)
+          .run(group.id, description, input.amount, input.split.type, splitJson, input.date, userId)
           .lastInsertRowid,
       );
     }
@@ -174,13 +222,19 @@ export async function saveExpense(input: {
   })();
 
   refreshAll();
-  redirect(`/groups/${input.groupId}`);
+  redirect(`/groups/${group.id}`);
 }
 
 export async function deleteExpense(id: number, groupId: number): Promise<void> {
   const { userId } = await requireUser();
-  if (getGroup(userId, groupId)) {
-    db.prepare("DELETE FROM expenses WHERE id = ? AND group_id = ?").run(id, groupId);
+  const group = getGroup(userId, groupId);
+  const expense = getExpense(userId, id);
+  if (
+    group &&
+    expense?.groupId === group.id &&
+    can("deleteEntry", { userId, createdBy: group.createdBy, entryCreatedBy: expense.createdBy })
+  ) {
+    db.prepare("DELETE FROM expenses WHERE id = ?").run(id);
   }
   refreshAll();
   redirect(`/groups/${groupId}`);
@@ -201,26 +255,34 @@ export async function recordSettlement(input: {
   }
   if (input.fromId === input.toId) return { error: "Pick two different people" };
   if (!isDate(input.date)) return { error: "Pick a valid date" };
-  if (!getGroup(userId, input.groupId)) return { error: "Group not found" };
-  const memberIds = new Set(getMembers(input.groupId).map((m) => m.id));
+  const group = getGroup(userId, input.groupId);
+  if (!group) return { error: "Group not found" };
+  const memberIds = new Set(getMembers(group.id, userId).map((m) => m.id));
   if (!memberIds.has(input.fromId) || !memberIds.has(input.toId)) {
     return { error: "Both people must be in this group" };
   }
 
   db.prepare(
-    "INSERT INTO settlements (group_id, from_id, to_id, amount, paid_on) VALUES (?, ?, ?, ?, ?)",
-  ).run(input.groupId, input.fromId, input.toId, input.amount, input.date);
+    "INSERT INTO settlements (group_id, from_id, to_id, amount, paid_on, created_by) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(group.id, input.fromId, input.toId, input.amount, input.date, userId);
 
   refreshAll();
-  redirect(`/groups/${input.groupId}`);
+  redirect(`/groups/${group.id}`);
 }
 
 export async function deleteSettlement(id: number): Promise<void> {
   const { userId } = await requireUser();
-  db.prepare(
-    `DELETE FROM settlements WHERE id = ?
-     AND group_id IN (SELECT id FROM expense_groups WHERE owner_id = ?)`,
-  ).run(id, userId);
+  const row = db.prepare("SELECT group_id, created_by FROM settlements WHERE id = ?").get(id) as
+    | { group_id: number; created_by: string | null }
+    | undefined;
+  const group = row ? getGroup(userId, row.group_id) : null;
+  if (
+    row &&
+    group &&
+    can("deleteEntry", { userId, createdBy: group.createdBy, entryCreatedBy: row.created_by })
+  ) {
+    db.prepare("DELETE FROM settlements WHERE id = ?").run(id);
+  }
   refreshAll();
 }
 
@@ -230,7 +292,7 @@ export async function renameMe(name: string): Promise<ActionResult> {
   const { userId } = await requireUser();
   const trimmed = name.trim().slice(0, 40);
   if (!trimmed) return { error: "Name can't be empty" };
-  db.prepare("UPDATE people SET name = ? WHERE owner_id = ? AND is_me = 1").run(trimmed, userId);
+  db.prepare("UPDATE profiles SET name = ? WHERE user_id = ?").run(trimmed, userId);
   refreshAll();
 }
 
@@ -239,10 +301,7 @@ export async function completeSetup(input: { name: string; next: string }): Prom
   const { userId } = await requireUser();
   const name = input.name.trim().slice(0, 40);
   if (!name) return { error: "Tell us what to call you" };
-  db.prepare("UPDATE people SET name = ?, onboarded = 1 WHERE owner_id = ? AND is_me = 1").run(
-    name,
-    userId,
-  );
+  db.prepare("UPDATE profiles SET name = ?, onboarded = 1 WHERE user_id = ?").run(name, userId);
   refreshAll();
   // Only allow in-app destinations.
   redirect(input.next.startsWith("/groups/new") ? input.next : "/");

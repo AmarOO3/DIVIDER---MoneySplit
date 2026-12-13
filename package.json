@@ -10,7 +10,8 @@
     "test": "vitest run",
     "db:reset": "tsx scripts/db.ts reset",
     "db:migrate": "tsx scripts/db.ts migrate",
-    "predev": "tsx scripts/db.ts migrate"
+    "predev": "tsx scripts/db.ts migrate",
+    "share": "tsx scripts/share.ts"
   },
   "dependencies": {
     "better-auth": "^1.7.30",

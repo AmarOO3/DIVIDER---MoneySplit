@@ -23,7 +23,7 @@ async function main() {
     await runMigrations();
     db.exec(`
       DELETE FROM expense_groups;
-      DELETE FROM people;
+      DELETE FROM profiles;
       DELETE FROM "session";
       DELETE FROM "account";
       DELETE FROM "verification";

@@ -38,10 +38,16 @@ export function Slides({
   startAt,
   mode,
   googleEnabled,
+  next,
+  invite,
 }: {
   startAt: number;
   mode: WelcomeMode;
   googleEnabled: boolean;
+  /** Where to go after Google sign-in (an invite link). */
+  next?: string;
+  /** Set when they arrived from an invite link. */
+  invite?: { name: string; emoji: string } | null;
 }) {
   const router = useRouter();
   const track = useRef<HTMLDivElement>(null);
@@ -70,7 +76,7 @@ export function Slides({
   const signInWithGoogle = async () => {
     setError(undefined);
     setBusy("google");
-    const res = await authClient.signIn.social({ provider: "google", callbackURL: "/" });
+    const res = await authClient.signIn.social({ provider: "google", callbackURL: next ?? "/" });
     if (res.error) {
       setBusy(null);
       setError(res.error.message ?? "Couldn't start Google sign-in");
@@ -158,6 +164,15 @@ export function Slides({
           </button>
         ) : (
           <div className="animate-rise space-y-3">
+            {invite && (
+              <div className="card flex items-center gap-3 border-brand/30 bg-brand/5 p-3">
+                <span className="text-3xl">{invite.emoji}</span>
+                <p className="text-sm">
+                  You&apos;re invited to <b className="font-semibold">{invite.name}</b>.{" "}
+                  <span className="text-muted">Sign in to join.</span>
+                </p>
+              </div>
+            )}
             <button
               type="button"
               onClick={signInWithGoogle}
@@ -167,7 +182,7 @@ export function Slides({
               <GoogleMark />
               {busy === "google" ? "Opening Google…" : "Continue with Google"}
             </button>
-            {mode === "signedOut" && (
+            {mode === "signedOut" && !invite && (
               <button type="button" onClick={tryDemo} disabled={busy !== null} className="btn-ghost w-full py-3.5 text-lg">
                 {busy === "demo" ? "Setting up your demo…" : "Try the demo, no sign-up"}
               </button>

@@ -1,11 +1,16 @@
 import { db } from "./db";
 
-/** Deletes every group and person that belongs to one account. */
-export function deleteOwnerData(ownerId: string) {
+/**
+ * Deletes one account's data: the groups it created (with everything in them)
+ * and its profile. In groups other people made, its member rows turn back into
+ * plain names so their ledgers stay intact.
+ */
+export function deleteOwnerData(userId: string) {
   db.transaction(() => {
     // Groups cascade to members, expenses, payers, shares and settlements.
-    db.prepare("DELETE FROM expense_groups WHERE owner_id = ?").run(ownerId);
-    db.prepare("DELETE FROM people WHERE owner_id = ?").run(ownerId);
+    db.prepare("DELETE FROM expense_groups WHERE created_by = ?").run(userId);
+    db.prepare("UPDATE members SET user_id = NULL WHERE user_id = ?").run(userId);
+    db.prepare("DELETE FROM profiles WHERE user_id = ?").run(userId);
   })();
 }
 

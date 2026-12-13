@@ -8,9 +8,10 @@ import { SettleForm } from "./SettleForm";
 export default async function SettlePage({ params, searchParams }: PageProps<"/groups/[id]/settle">) {
   const { id } = await params;
   const sp = await searchParams;
-  const { userId, me } = await requireUser();
+  const { userId } = await requireUser();
   const ledger = getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
+  const me = { id: ledger.group.myMemberId };
 
   const num = (v: string | string[] | undefined) => (typeof v === "string" && v ? Number(v) : undefined);
   const first = ledger.debts.find((d) => d.fromId === me.id || d.toId === me.id) ?? ledger.debts[0];
@@ -20,7 +21,7 @@ export default async function SettlePage({ params, searchParams }: PageProps<"/g
       <TopBar back={`/groups/${ledger.group.id}`} title={<span>Settle up · {ledger.group.emoji} {ledger.group.name}</span>} />
       <SettleForm
         groupId={ledger.group.id}
-        members={ledger.members}
+        members={ledger.activeMembers}
         debts={ledger.debts}
         today={todayISO()}
         initial={{

@@ -5,9 +5,8 @@ import { requireUser } from "@/lib/session";
 import { Avatar, EmptyState, TopBar } from "@/components/ui";
 
 export default async function FriendsPage() {
-  const { userId, me } = await requireUser();
+  const { userId } = await requireUser();
   const { friends, owedToMe, iOwe } = getOverview(userId);
-  const meId = String(me.id);
 
   return (
     <main>
@@ -32,15 +31,18 @@ export default async function FriendsPage() {
         <div className="mt-5 space-y-3 px-5">
           {friends.map((f, i) => (
             <div
-              key={f.person.id}
+              key={f.key}
               id={`p${f.person.id}`}
               className="card animate-rise scroll-mt-20 p-4"
               style={{ animationDelay: `${i * 40}ms` }}
             >
               <div className="flex items-center gap-3">
-                <Avatar id={f.person.id} name={f.person.name} size={46} />
+                <Avatar id={f.person.id} name={f.person.name} imageUrl={f.person.imageUrl} size={46} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold">{f.person.name}</p>
+                  <p className="truncate font-semibold">
+                    {f.person.name}
+                    {!f.person.userId && <span className="ml-1.5 text-[11px] font-normal text-muted">not joined</span>}
+                  </p>
                   <p className={`text-sm ${f.net > 0 ? "text-owed" : f.net < 0 ? "text-owe" : "text-muted"}`}>
                     {f.net > 0 ? "owes you" : f.net < 0 ? "you owe" : "settled up"}
                   </p>
@@ -58,8 +60,8 @@ export default async function FriendsPage() {
                       key={b.group.id}
                       href={`/groups/${b.group.id}/settle?${new URLSearchParams(
                         b.net > 0
-                          ? { from: String(f.person.id), to: meId, amount: String(b.net) }
-                          : { from: meId, to: String(f.person.id), amount: String(-b.net) },
+                          ? { from: String(b.memberId), to: String(b.group.myMemberId), amount: String(b.net) }
+                          : { from: String(b.group.myMemberId), to: String(b.memberId), amount: String(-b.net) },
                       )}`}
                       className="flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm hover:bg-card-2"
                     >

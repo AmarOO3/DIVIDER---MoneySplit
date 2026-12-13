@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { formatINR } from "@/lib/money";
 import { redirect } from "next/navigation";
-import { getGroupSummaries, getOverview, getRecentActivity, listPeople } from "@/lib/queries";
+import { getGroupSummaries, getOverview, getPeopleMap, getRecentActivity } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
+import { AutoRefresh } from "@/components/AutoRefresh";
 import { DemoBanner } from "@/components/DemoBanner";
 import { Icon } from "@/components/Icon";
 import { ActivityRow } from "@/components/ActivityRow";
@@ -17,16 +18,17 @@ function greeting() {
 }
 
 export default async function HomePage() {
-  const { userId, me, isGuest } = await requireUser();
-  if (!me.onboarded && !isGuest) redirect("/setup");
+  const { userId, profile, isGuest } = await requireUser();
+  if (!profile.onboarded && !isGuest) redirect("/setup");
   const { owedToMe, iOwe, net, friends } = getOverview(userId);
   const groups = getGroupSummaries(userId);
   const activity = getRecentActivity(userId, 6);
-  const people = new Map(listPeople(userId).map((p) => [p.id, p]));
+  const people = getPeopleMap(userId);
   const open = friends.filter((f) => f.net !== 0);
 
   return (
     <main>
+      <AutoRefresh />
       {/* Header */}
       <header className="flex items-center justify-between px-5 pt-6">
         <div>
@@ -35,11 +37,11 @@ export default async function HomePage() {
           </p>
           <h1 className="mt-1 text-[26px] font-bold leading-tight">
             {greeting()}
-            {me.name !== "You" ? `, ${me.name.split(" ")[0]}` : ""}
+            {profile.name !== "You" ? `, ${profile.name.split(" ")[0]}` : ""}
           </h1>
         </div>
         <Link href="/me" className="press">
-          <Avatar id={me.id} name={me.name === "You" ? "Me" : me.name} imageUrl={me.imageUrl} size={44} />
+          <Avatar id={profile.avatarId} name={profile.name === "You" ? "Me" : profile.name} imageUrl={profile.imageUrl} size={44} />
         </Link>
       </header>
 
@@ -86,12 +88,12 @@ export default async function HomePage() {
           <div className="no-scrollbar flex gap-3 overflow-x-auto px-5 pb-1">
             {open.map((f, i) => (
               <Link
-                key={f.person.id}
+                key={f.key}
                 href={`/friends#p${f.person.id}`}
                 className="card press flex w-[132px] shrink-0 animate-rise flex-col items-center px-3 py-4 text-center"
                 style={{ animationDelay: `${i * 50}ms` }}
               >
-                <Avatar id={f.person.id} name={f.person.name} size={48} />
+                <Avatar id={f.person.id} name={f.person.name} imageUrl={f.person.imageUrl} size={48} />
                 <p className="mt-2 w-full truncate text-sm font-semibold">{f.person.name}</p>
                 <p className={`mt-0.5 text-xs ${f.net > 0 ? "text-owed" : "text-owe"}`}>
                   {f.net > 0 ? "owes you" : "you owe"}
@@ -148,7 +150,7 @@ export default async function HomePage() {
           <SectionTitle>Recent activity</SectionTitle>
           <div className="card mx-5 divide-y divide-line overflow-hidden">
             {activity.map((a) => (
-              <ActivityRow key={`${a.kind}-${a.id}`} item={a} people={people} meId={me.id} showGroup />
+              <ActivityRow key={`${a.kind}-${a.id}`} item={a} people={people} meId={a.myMemberId} showGroup />
             ))}
           </div>
         </>

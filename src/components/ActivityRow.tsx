@@ -17,6 +17,7 @@ export function ActivityRow({
   meId,
   showGroup = false,
   extra,
+  viewerId,
 }: {
   item: Item;
   people: Map<number, Person>;
@@ -24,7 +25,13 @@ export function ActivityRow({
   showGroup?: boolean;
   /** Rendered at the end of settlement rows (e.g. a delete button). */
   extra?: React.ReactNode;
+  /** When set, entries added by someone else say who added them. */
+  viewerId?: string;
 }) {
+  const addedBy =
+    viewerId && item.createdBy && item.createdBy !== viewerId && item.createdByName
+      ? ` · added by ${item.createdByName.split(" ")[0]}`
+      : "";
   const { day, month } = formatDay(item.date);
   const dateBadge = (
     <div className="flex w-10 shrink-0 flex-col items-center leading-none">
@@ -46,7 +53,7 @@ export function ActivityRow({
             {name(people, item.fromId)} paid {item.toId === meId ? "you" : name(people, item.toId)}
           </p>
           <p className="truncate text-xs text-muted">
-            {showGroup && item.groupName ? `${item.groupEmoji} ${item.groupName} · ` : ""}Settle up
+            {showGroup && item.groupName ? `${item.groupEmoji} ${item.groupName} · ` : ""}Settle up{addedBy}
           </p>
         </div>
         <p className={`text-sm font-semibold ${involvesMe ? "text-owed" : "text-muted"}`}>
@@ -76,6 +83,7 @@ export function ActivityRow({
         <p className="truncate text-xs text-muted">
           {showGroup && item.groupName ? `${item.groupEmoji} ${item.groupName} · ` : ""}
           {payerText}
+          {addedBy}
         </p>
       </div>
       <div className="text-right">

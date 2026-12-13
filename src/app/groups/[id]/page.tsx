@@ -1,27 +1,43 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { formatINR } from "@/lib/money";
-import { getGroupLedger, listPeople, sortActivity } from "@/lib/queries";
+import { can } from "@/lib/permissions";
+import { getGroupLedger, listFriends, sortActivity } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
+import { AutoRefresh } from "@/components/AutoRefresh";
 import { Icon } from "@/components/Icon";
 import { ActivityRow } from "@/components/ActivityRow";
-import { Avatar, AvatarStack, EmptyState, NetLabel, SectionTitle, TopBar, displayName } from "@/components/ui";
-import { GroupMenu, DeleteSettlementButton, SimplifyToggle } from "./GroupControls";
+import { Avatar, EmptyState, NetLabel, SectionTitle, TopBar, displayName } from "@/components/ui";
+import { DeleteSettlementButton, GroupMenu, MembersButton, SimplifyToggle } from "./GroupControls";
 
 export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
   const { id } = await params;
-  const { userId, me } = await requireUser();
+  const { userId, isGuest } = await requireUser();
   const ledger = getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
 
   const { group, members, debts, net, totalSpent } = ledger;
-  const people = new Map(listPeople(userId).map((p) => [p.id, p]));
-  const memberIds = new Set(members.map((m) => m.id));
-  const friendsNotInGroup = [...people.values()]
-    .filter((p) => !p.isMe && !memberIds.has(p.id))
-    .map((p) => ({ id: p.id, name: p.name }));
+  const me = { id: group.myMemberId };
+  const people = new Map(members.map((p) => [p.id, p]));
   const feed = sortActivity([...ledger.expenses, ...ledger.settlements]);
   const myNet = net.get(me.id) ?? 0;
+  const perm = { userId, createdBy: group.createdBy, isGuest };
+  const info = {
+    groupId: group.id,
+    groupName: group.name,
+    isAdmin: group.isAdmin,
+    isGuest,
+    inviteToken: group.inviteToken,
+    members: ledger.activeMembers.map((m) => ({
+      id: m.id,
+      name: m.name,
+      imageUrl: m.imageUrl,
+      isMe: m.isMe,
+      linked: m.userId !== null,
+      isAdmin: m.userId === group.createdBy,
+      net: net.get(m.id) ?? 0,
+    })),
+  };
 
   // Group the feed by month for section headers.
   const months = new Map<string, typeof feed>();
@@ -33,10 +49,8 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
 
   return (
     <main>
-      <TopBar
-        back="/groups"
-        right={<GroupMenu groupId={group.id} groupName={group.name} friends={friendsNotInGroup} />}
-      />
+      <AutoRefresh />
+      <TopBar back="/groups" right={<GroupMenu info={info} friends={listFriends(userId, group.id)} />} />
 
       {/* Hero */}
       <section className="relative -mt-2 flex animate-rise flex-col items-center px-5 text-center">
@@ -45,10 +59,7 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
           {group.emoji}
         </span>
         <h1 className="relative mt-4 text-[28px] font-bold leading-tight">{group.name}</h1>
-        <div className="relative mt-2 flex items-center gap-2">
-          <AvatarStack people={members} size={26} />
-          <span className="text-sm text-muted">{members.length} people</span>
-        </div>
+        <MembersButton info={info} />
         <NetLabel net={myNet} className="relative mt-3 text-lg" />
       </section>
 
@@ -80,7 +91,7 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
       </div>
 
       {/* Who owes whom */}
-      <SectionTitle action={<SimplifyToggle groupId={group.id} on={group.simplify} />}>Balances</SectionTitle>
+      <SectionTitle action={<SimplifyToggle groupId={group.id} on={group.simplify} canToggle={can("toggleSimplify", perm)} />}>Balances</SectionTitle>
       {debts.length === 0 ? (
         <p className="mx-5 rounded-3xl border border-dashed border-line px-4 py-5 text-center text-sm text-muted">
           {feed.length === 0 ? "No expenses yet." : "Everyone is settled up 🎉"}
@@ -94,9 +105,9 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
             return (
               <div key={`${d.fromId}-${d.toId}`} className="flex items-center gap-3 px-4 py-3">
                 <div className="flex items-center">
-                  <Avatar id={from.id} name={from.name} size={34} />
+                  <Avatar id={from.id} name={from.name} imageUrl={from.imageUrl} size={34} />
                   <Icon name="chevron" className="mx-0.5 h-4 w-4 text-muted" />
-                  <Avatar id={to.id} name={to.name} size={34} />
+                  <Avatar id={to.id} name={to.name} imageUrl={to.imageUrl} size={34} />
                 </div>
                 <p className="min-w-0 flex-1 text-sm">
                   <b className="font-semibold">{displayName(from)}</b>
@@ -140,8 +151,10 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
                   item={item}
                   people={people}
                   meId={me.id}
+                  viewerId={userId}
                   extra={
-                    item.kind === "settlement" ? (
+                    item.kind === "settlement" &&
+                    can("deleteEntry", { ...perm, entryCreatedBy: item.createdBy }) ? (
                       <DeleteSettlementButton id={item.id} />
                     ) : undefined
                   }

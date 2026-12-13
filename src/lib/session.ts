@@ -2,7 +2,7 @@ import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "./auth";
-import { ensureMe, type Me } from "./queries";
+import { ensureProfile, type Profile } from "./queries";
 
 /** The Better Auth session for this request (memoized per request). */
 export const getSession = cache(async () => auth.api.getSession({ headers: await headers() }));
@@ -11,12 +11,12 @@ export type CurrentUser = {
   userId: string;
   email: string;
   isGuest: boolean;
-  me: Me;
+  profile: Profile;
 };
 
 /**
  * Use at the top of every page and server action that touches data.
- * Sends signed-out visitors to /welcome; otherwise returns the account and its "me" row.
+ * Sends signed-out visitors to /welcome; otherwise returns the account and its profile.
  */
 export async function requireUser(): Promise<CurrentUser> {
   const session = await getSession();
@@ -27,6 +27,6 @@ export async function requireUser(): Promise<CurrentUser> {
     userId: user.id,
     email: user.email,
     isGuest,
-    me: ensureMe(user.id, isGuest ? "You" : user.name, user.image ?? null),
+    profile: ensureProfile(user.id, isGuest ? "You" : user.name, user.image ?? null),
   };
 }

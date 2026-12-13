@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getOverview, listGroups, listPeople } from "@/lib/queries";
+import { getOverview, listGroups } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 import { formatINR } from "@/lib/money";
 import { Icon } from "@/components/Icon";
@@ -9,11 +9,11 @@ import { RenameForm } from "./RenameForm";
 import { SignOutButton } from "./SignOutButton";
 
 export default async function MePage() {
-  const { userId, me, email, isGuest } = await requireUser();
-  const { owedToMe, iOwe } = getOverview(userId);
+  const { userId, profile: me, email, isGuest } = await requireUser();
+  const { owedToMe, iOwe, friends } = getOverview(userId);
   const stats = [
     { label: "Groups", value: String(listGroups(userId).length) },
-    { label: "Friends", value: String(listPeople(userId).length - 1) },
+    { label: "Friends", value: String(friends.length) },
     { label: "Net", value: formatINR(owedToMe - iOwe) },
   ];
 
@@ -23,7 +23,7 @@ export default async function MePage() {
       {isGuest && <DemoBanner />}
 
       <section className="mt-4 flex animate-rise flex-col items-center px-5">
-        <Avatar id={me.id} name={me.name === "You" ? "Me" : me.name} imageUrl={me.imageUrl} size={96} />
+        <Avatar id={me.avatarId} name={me.name === "You" ? "Me" : me.name} imageUrl={me.imageUrl} size={96} />
         <p className="mt-3 text-2xl font-bold">{me.name}</p>
         <p className="text-sm text-muted">{isGuest ? "Guest demo account" : email}</p>
         <div className="mt-6 grid w-full grid-cols-3 gap-2.5">
@@ -50,7 +50,7 @@ export default async function MePage() {
       </div>
 
       <p className="mx-5 mt-8 text-center text-xs text-muted">
-        Divider · no ads, no daily limits. Your groups are private to your account.
+        Divider · no ads, no daily limits. Only people in a group can see it.
       </p>
     </main>
   );

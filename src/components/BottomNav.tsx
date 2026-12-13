@@ -18,6 +18,7 @@ export default function BottomNav() {
     /\/(new|settle|edit)$/.test(path) ||
     path.startsWith("/expenses/") ||
     path.startsWith("/welcome") ||
+    path.startsWith("/join/") ||
     path.startsWith("/setup")
   ) {
     return null;

@@ -10,9 +10,22 @@ const googleSecret = process.env.GOOGLE_CLIENT_SECRET;
 /** True once the Google OAuth client is set in .env.local. */
 export const googleEnabled = Boolean(googleId && googleSecret);
 
+// The app answers on localhost and, while sharing, on a public tunnel address
+// (PUBLIC_URL, e.g. https://divider-xyz.ngrok-free.app). Sign-in works on both:
+// Better Auth builds its URLs from whichever of these hosts the request came to.
+const LOCAL_URL = process.env.BETTER_AUTH_URL || "http://localhost:3000";
+const PUBLIC_URL = process.env.PUBLIC_URL?.replace(/\/$/, "") || undefined;
+const hostOf = (url: string) => new URL(url).host;
+
 export const auth = betterAuth({
   database: db,
-  baseURL: process.env.BETTER_AUTH_URL,
+  baseURL: {
+    allowedHosts: [hostOf(LOCAL_URL), ...(PUBLIC_URL ? [hostOf(PUBLIC_URL)] : [])],
+    fallback: LOCAL_URL,
+  },
+  trustedOrigins: [LOCAL_URL, ...(PUBLIC_URL ? [PUBLIC_URL] : [])],
+  // ngrok tells us the original https protocol through X-Forwarded-Proto.
+  advanced: { trustedProxyHeaders: true },
   secret: process.env.BETTER_AUTH_SECRET,
   socialProviders: googleEnabled
     ? { google: { clientId: googleId!, clientSecret: googleSecret!, prompt: "select_account" } }
