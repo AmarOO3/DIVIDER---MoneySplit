@@ -3,6 +3,7 @@ import { nextCookies } from "better-auth/next-js";
 import { anonymous } from "better-auth/plugins";
 import { db } from "./db";
 import { deleteOwnerData } from "./accounts";
+import { resolveAuthURLs } from "./auth-url";
 
 const googleId = process.env.GOOGLE_CLIENT_ID;
 const googleSecret = process.env.GOOGLE_CLIENT_SECRET;
@@ -10,25 +11,14 @@ const googleSecret = process.env.GOOGLE_CLIENT_SECRET;
 /** True once the Google OAuth client is configured. */
 export const googleEnabled = Boolean(googleId && googleSecret);
 
-/**
- * The app's public address: BETTER_AUTH_URL if set, else the production domain
- * Vercel provides automatically, else localhost for development.
- */
-const baseURL =
-  process.env.BETTER_AUTH_URL ||
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : "http://localhost:3000");
-
-// Vercel's per-deployment and per-branch addresses also serve the app.
-const vercelOrigins = [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]
-  .filter(Boolean)
-  .map((host) => `https://${host}`);
+// The app's public address and the addresses allowed to call auth (see auth-url.ts).
+const { baseURL, trustedOrigins, warning } = resolveAuthURLs(process.env);
+if (warning) console.warn(`[auth] ${warning}`);
 
 export const auth = betterAuth({
   database: db.pool!,
   baseURL,
-  trustedOrigins: vercelOrigins,
+  trustedOrigins,
   secret: process.env.BETTER_AUTH_SECRET,
   socialProviders: googleEnabled
     ? { google: { clientId: googleId!, clientSecret: googleSecret!, prompt: "select_account" } }
@@ -44,8 +34,9 @@ export const auth = betterAuth({
     window: 60,
     max: 100,
     customRules: {
-      // Each demo creates an account, so keep it to a few per visitor per hour.
-      "/sign-in/anonymous": { window: 60 * 60, max: 5 },
+      // Each demo creates an account. Short window, so a shared Wi-Fi or a few
+      // failed tries can't lock people out for long.
+      "/sign-in/anonymous": { window: 10 * 60, max: 10 },
       "/sign-in/social": { window: 60, max: 10 },
     },
   },

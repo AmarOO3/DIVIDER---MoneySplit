@@ -78,12 +78,12 @@ The demo works without any Google setup.
    (`aws-ap-southeast-1`), next to the app's `sin1` region set in `vercel.json`. Connecting it adds
    `DATABASE_URL` to the project.
 3. **Environment variables** (Settings → Environment Variables): `BETTER_AUTH_SECRET` (a new random
-   value), `BETTER_AUTH_URL` = `https://<your-app>.vercel.app`, `GOOGLE_CLIENT_ID` and
-   `GOOGLE_CLIENT_SECRET`.
+   value), `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. The app's address comes from Vercel itself
+   (`VERCEL_PROJECT_PRODUCTION_URL`), so `BETTER_AUTH_URL` is only needed off Vercel.
 4. **Redeploy** so the build sees the database and the variables.
 
 In production, Better Auth rate-limits sign-ins (stored in Postgres, so the limits hold across serverless
-instances). "Try the demo" allows 5 new guests per visitor per hour.
+instances). "Try the demo" allows 10 new guests per visitor every 10 minutes.
 
 ## How the money math works
 
