@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { formatINR } from "@/lib/money";
-import { getMe, getOverview } from "@/lib/queries";
+import { getOverview } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { Avatar, EmptyState, TopBar } from "@/components/ui";
 
-export default function FriendsPage() {
-  const { friends, owedToMe, iOwe } = getOverview();
-  const meId = String(getMe().id);
+export default async function FriendsPage() {
+  const { userId, me } = await requireUser();
+  const { friends, owedToMe, iOwe } = getOverview(userId);
+  const meId = String(me.id);
 
   return (
     <main>

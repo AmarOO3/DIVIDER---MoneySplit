@@ -9,9 +9,11 @@
     "lint": "eslint",
     "test": "vitest run",
     "db:reset": "tsx scripts/db.ts reset",
-    "db:demo": "tsx scripts/db.ts demo"
+    "db:migrate": "tsx scripts/db.ts migrate",
+    "predev": "tsx scripts/db.ts migrate"
   },
   "dependencies": {
+    "better-auth": "^1.7.30",
     "better-sqlite3": "^11.10.0",
     "next": "16.5.1",
     "react": "19.3.1",
@@ -20,7 +22,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^20",
+    "@types/node": "^22.20.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
@@ -28,6 +30,6 @@
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^5",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
   }
 }

@@ -15,6 +15,20 @@
   --animate-rise: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-pop: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-sheet: sheet 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-float: float 5s ease-in-out infinite;
+  --animate-glow: glow 6s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -10px; }
+}
+@keyframes glow {
+  0%, 100% { opacity: 0.55; scale: 1; }
+  50% { opacity: 0.9; scale: 1.08; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 
 @keyframes rise {

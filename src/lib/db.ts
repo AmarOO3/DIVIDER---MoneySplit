@@ -2,16 +2,34 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 
+// Bump when the app tables change shape. Older local data is dropped (v1 had no accounts).
+const SCHEMA_VERSION = 2;
+
+const DROP_APP_TABLES = `
+DROP TABLE IF EXISTS settlements;
+DROP TABLE IF EXISTS expense_shares;
+DROP TABLE IF EXISTS expense_payers;
+DROP TABLE IF EXISTS expenses;
+DROP TABLE IF EXISTS group_members;
+DROP TABLE IF EXISTS expense_groups;
+DROP TABLE IF EXISTS people;
+`;
+
+// owner_id is the Better Auth user id: every person and group belongs to one account.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS people (
   id          INTEGER PRIMARY KEY,
+  owner_id    TEXT    NOT NULL,
   name        TEXT    NOT NULL,
   is_me       INTEGER NOT NULL DEFAULT 0,
+  image_url   TEXT,
+  onboarded   INTEGER NOT NULL DEFAULT 0,
   created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS expense_groups (
   id          INTEGER PRIMARY KEY,
+  owner_id    TEXT    NOT NULL,
   name        TEXT    NOT NULL,
   emoji       TEXT    NOT NULL DEFAULT '🍕',
   simplify    INTEGER NOT NULL DEFAULT 1,
@@ -59,6 +77,9 @@ CREATE TABLE IF NOT EXISTS settlements (
   created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE INDEX IF NOT EXISTS idx_people_owner ON people(owner_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_people_me ON people(owner_id) WHERE is_me = 1;
+CREATE INDEX IF NOT EXISTS idx_groups_owner ON expense_groups(owner_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_group ON expenses(group_id);
 CREATE INDEX IF NOT EXISTS idx_settlements_group ON settlements(group_id);
 `;
@@ -71,10 +92,11 @@ function open(): Database.Database {
   const db = new Database(file);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  if ((db.pragma("user_version", { simple: true }) as number) < SCHEMA_VERSION) {
+    db.exec(DROP_APP_TABLES);
+  }
   db.exec(SCHEMA);
-
-  const me = db.prepare("SELECT id FROM people WHERE is_me = 1").get();
-  if (!me) db.prepare("INSERT INTO people (name, is_me) VALUES ('You', 1)").run();
+  db.pragma(`user_version = ${SCHEMA_VERSION}`);
   return db;
 }
 

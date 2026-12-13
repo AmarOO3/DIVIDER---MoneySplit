@@ -13,8 +13,15 @@ const TABS: { href: string; label: string; icon: IconName }[] = [
 
 export default function BottomNav() {
   const path = usePathname();
-  // Hide on full-screen forms.
-  if (/\/(new|settle|edit)$/.test(path) || path.startsWith("/expenses/")) return null;
+  // Hide on full-screen forms and the onboarding screens.
+  if (
+    /\/(new|settle|edit)$/.test(path) ||
+    path.startsWith("/expenses/") ||
+    path.startsWith("/welcome") ||
+    path.startsWith("/setup")
+  ) {
+    return null;
+  }
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-[440px] px-4 pb-4">

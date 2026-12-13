@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { getGroupSummaries } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { Icon } from "@/components/Icon";
 import { AvatarStack, EmptyState, NetLabel, TopBar } from "@/components/ui";
 
-export default function GroupsPage() {
-  const groups = getGroupSummaries();
+export default async function GroupsPage() {
+  const { userId } = await requireUser();
+  const groups = getGroupSummaries(userId);
 
   return (
     <main>

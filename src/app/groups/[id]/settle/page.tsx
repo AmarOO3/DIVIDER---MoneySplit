@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { getGroupLedger, getMe } from "@/lib/queries";
+import { getGroupLedger } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { todayISO } from "@/lib/dates";
 import { TopBar } from "@/components/ui";
 import { SettleForm } from "./SettleForm";
@@ -7,9 +8,9 @@ import { SettleForm } from "./SettleForm";
 export default async function SettlePage({ params, searchParams }: PageProps<"/groups/[id]/settle">) {
   const { id } = await params;
   const sp = await searchParams;
-  const ledger = getGroupLedger(Number(id));
+  const { userId, me } = await requireUser();
+  const ledger = getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
-  const me = getMe();
 
   const num = (v: string | string[] | undefined) => (typeof v === "string" && v ? Number(v) : undefined);
   const first = ledger.debts.find((d) => d.fromId === me.id || d.toId === me.id) ?? ledger.debts[0];

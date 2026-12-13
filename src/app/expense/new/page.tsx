@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getGroupSummaries } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { Icon } from "@/components/Icon";
 import { AvatarStack, EmptyState, TopBar } from "@/components/ui";
 
 /** "Add expense" from Home: pick which group it belongs to. */
-export default function PickGroupPage() {
-  const groups = getGroupSummaries();
+export default async function PickGroupPage() {
+  const { userId } = await requireUser();
+  const groups = getGroupSummaries(userId);
   if (groups.length === 1) redirect(`/groups/${groups[0].id}/expense/new`);
 
   return (

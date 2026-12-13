@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { formatINR } from "@/lib/money";
-import { getGroupSummaries, getMe, getOverview, getRecentActivity, listPeople } from "@/lib/queries";
+import { redirect } from "next/navigation";
+import { getGroupSummaries, getOverview, getRecentActivity, listPeople } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
+import { DemoBanner } from "@/components/DemoBanner";
 import { Icon } from "@/components/Icon";
 import { ActivityRow } from "@/components/ActivityRow";
 import { Avatar, AvatarStack, EmptyState, NetLabel, SectionTitle } from "@/components/ui";
@@ -13,12 +16,13 @@ function greeting() {
   return "Good evening";
 }
 
-export default function HomePage() {
-  const me = getMe();
-  const { owedToMe, iOwe, net, friends } = getOverview();
-  const groups = getGroupSummaries();
-  const activity = getRecentActivity(6);
-  const people = new Map(listPeople().map((p) => [p.id, p]));
+export default async function HomePage() {
+  const { userId, me, isGuest } = await requireUser();
+  if (!me.onboarded && !isGuest) redirect("/setup");
+  const { owedToMe, iOwe, net, friends } = getOverview(userId);
+  const groups = getGroupSummaries(userId);
+  const activity = getRecentActivity(userId, 6);
+  const people = new Map(listPeople(userId).map((p) => [p.id, p]));
   const open = friends.filter((f) => f.net !== 0);
 
   return (
@@ -31,13 +35,15 @@ export default function HomePage() {
           </p>
           <h1 className="mt-1 text-[26px] font-bold leading-tight">
             {greeting()}
-            {me.name !== "You" ? `, ${me.name.split(" ")[0]}` : ""} 👋
+            {me.name !== "You" ? `, ${me.name.split(" ")[0]}` : ""}
           </h1>
         </div>
         <Link href="/me" className="press">
-          <Avatar id={me.id} name={me.name === "You" ? "Me" : me.name} size={44} />
+          <Avatar id={me.id} name={me.name === "You" ? "Me" : me.name} imageUrl={me.imageUrl} size={44} />
         </Link>
       </header>
+
+      {isGuest && <DemoBanner />}
 
       {/* Hero balance card */}
       <section className="relative mx-5 mt-6 animate-rise overflow-hidden rounded-[28px] bg-gradient-to-br from-brand via-[#ff4d4d] to-brand-2 p-6 shadow-[0_30px_60px_-25px_rgb(255_59_92/0.8)]">

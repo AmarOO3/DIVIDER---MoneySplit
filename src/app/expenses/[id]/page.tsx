@@ -1,14 +1,16 @@
 import { notFound } from "next/navigation";
-import { getExpense, getGroup, getMe, getMembers } from "@/lib/queries";
+import { getExpense, getGroup, getMembers } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { todayISO } from "@/lib/dates";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { TopBar } from "@/components/ui";
 
 export default async function EditExpensePage({ params }: PageProps<"/expenses/[id]">) {
   const { id } = await params;
-  const expense = getExpense(Number(id));
+  const { userId, me } = await requireUser();
+  const expense = getExpense(userId, Number(id));
   if (!expense) notFound();
-  const group = getGroup(expense.groupId)!;
+  const group = getGroup(userId, expense.groupId)!;
 
   return (
     <main>
@@ -16,13 +18,13 @@ export default async function EditExpensePage({ params }: PageProps<"/expenses/[
       <ExpenseForm
         groupId={group.id}
         members={getMembers(group.id)}
-        meId={getMe().id}
+        meId={me.id}
         today={todayISO()}
         initial={{
           id: expense.id,
           description: expense.description,
           amount: expense.amount,
-          payerId: expense.payers[0]?.personId ?? getMe().id,
+          payerId: expense.payers[0]?.personId ?? me.id,
           date: expense.date,
           split: expense.splitInput,
         }}

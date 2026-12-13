@@ -5,11 +5,12 @@
 Divider is a mobile-first expense splitter. You add groups, log who paid for what,
 and it works out who owes whom, with the fewest payments needed to settle up.
 
-Version 1 runs locally on one machine with a SQLite database. It's built so the same code can move to the
-cloud (v2) and then become multi-user (v3).
-
 ## Features
 
+- **Onboarding:** four animated intro slides, then sign in with Google, then a quick setup screen.
+- **Try the demo:** one tap, no sign-up. Each visitor gets a private copy of three demo groups that
+  deletes itself after 24 hours.
+- **Private accounts:** anyone can sign up with Google, and each account only ever sees its own data.
 - **Groups** with members. Friends are just names and don't need accounts.
 - **Five ways to split:** equally, exact amounts, percentages, shares (e.g. 2:1), and itemized bills
   (who had which dish).
@@ -27,23 +28,35 @@ cloud (v2) and then become multi-user (v3).
 | Framework | Next.js 16 (App Router, Server Components, Server Actions) |
 | Language | TypeScript |
 | Styling | Tailwind CSS v4 |
+| Auth | Better Auth (Google OAuth + anonymous guest sessions) |
 | Database | SQLite via `better-sqlite3` |
 | Tests | Vitest |
 
 ## Getting started
 
-```bash
-npm install
-npm run dev      # http://localhost:3000
-npm test         # split and balance math tests
-npm run db:demo  # load demo data (3 groups) for screenshots
-npm run db:reset # wipe everything and start fresh
-```
-
 Requires Node.js 22 or newer.
 
-The database is created automatically at `data/divider.db` (git-ignored). To use a different path, set
-`DIVIDER_DB_PATH`.
+```bash
+npm install
+cp .env.example .env.local   # then fill it in (see below)
+npm run dev                  # http://localhost:3000 (creates the database on first run)
+npm test                     # money math + account isolation tests
+npm run db:reset             # wipe all accounts and data
+```
+
+### Google sign-in setup
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a project.
+2. **APIs & Services → OAuth consent screen:** choose *External*, name it *Divider*, add your email, and
+   publish the app so any Google account can sign in. The basic email/profile scopes need no review.
+3. **Credentials → Create credentials → OAuth client ID → Web application.** Add the authorized redirect
+   URI `http://localhost:3000/api/auth/callback/google`.
+4. Put the client ID and secret into `.env.local` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, along
+   with a random `BETTER_AUTH_SECRET`.
+
+The demo works without any Google setup.
+
+The database lives at `data/divider.db` (git-ignored). To use a different path, set `DIVIDER_DB_PATH`.
 
 ## How the money math works
 
@@ -58,22 +71,38 @@ All amounts are stored as **whole paise (integers)**, never floating-point rupee
   most *n − 1* payments for *n* people.
 - **Pairwise debts** (simplify off): direct "who owes whom" from each expense, netted per pair of people.
 
+## How accounts stay private
+
+- Every person and group row carries an `owner_id` (the signed-in user). Every read in
+  `src/lib/queries.ts` filters by it.
+- Every server action in `src/app/actions.ts` re-checks the session and verifies that each id sent from the
+  browser belongs to the caller.
+- `src/proxy.ts` sends signed-out visitors to `/welcome`. Pages still verify the session on the server.
+
 ## Project structure
 
 ```
 src/
-  app/                 routes (Home, Groups, Friends, You) and server actions
-    actions.ts         every write: groups, expenses, settlements
+  app/
+    welcome/           intro slides + sign-in + "Try the demo"
+    setup/             first-login setup
+    actions.ts         every write, each one ownership-checked
+    api/auth/          Better Auth endpoints
   components/          UI: ExpenseForm, PeoplePicker, Sheet, BottomNav…
   lib/
     splits.ts          split algorithms (pure, tested)
     balances.ts        net, simplified and pairwise debts (pure, tested)
-    db.ts              SQLite connection and schema
-    queries.ts         read models for the screens
+    auth.ts            Better Auth config (Google + guest)
+    session.ts         requireUser() for pages and actions
+    queries.ts         per-account read models
+    demo.ts            demo data for guest accounts
+    accounts.ts        account data deletion + 24-hour demo cleanup
+  proxy.ts             redirects signed-out visitors
 ```
 
 ## Roadmap
 
-- [x] **v1: local.** Single user on one machine.
-- [ ] **v2: cloud.** Deploy, swap SQLite for hosted Postgres, add a login for the owner.
-- [ ] **v3: friends.** Accounts, invites, and shared access to groups.
+- [x] **v1: local.** Groups, splits, balances, settle up.
+- [x] **v1.5: accounts.** Intro tutorial, Google sign-up, private data, guest demo.
+- [ ] **v2: cloud.** Deploy, swap SQLite for hosted Postgres.
+- [ ] **v3: friends.** Invites and shared access to groups.

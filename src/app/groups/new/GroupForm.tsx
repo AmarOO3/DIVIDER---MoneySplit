@@ -6,9 +6,17 @@ import { PeoplePicker, type PickerValue } from "@/components/PeoplePicker";
 
 const EMOJIS = ["🍕", "🏠", "✈️", "🏖️", "🍻", "🎉", "🛒", "🚗", "🏔️", "🎬", "☕", "💼"];
 
-export function GroupForm({ friends }: { friends: { id: number; name: string }[] }) {
-  const [name, setName] = useState("");
-  const [emoji, setEmoji] = useState(EMOJIS[0]);
+export function GroupForm({
+  friends,
+  initialName = "",
+  initialEmoji,
+}: {
+  friends: { id: number; name: string }[];
+  initialName?: string;
+  initialEmoji?: string;
+}) {
+  const [name, setName] = useState(initialName);
+  const [emoji, setEmoji] = useState(initialEmoji && EMOJIS.includes(initialEmoji) ? initialEmoji : EMOJIS[0]);
   const [members, setMembers] = useState<PickerValue>({ memberIds: [], newMemberNames: [] });
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();

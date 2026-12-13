@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { formatINR } from "@/lib/money";
-import { getGroupLedger, getMe, listPeople, sortActivity } from "@/lib/queries";
+import { getGroupLedger, listPeople, sortActivity } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { Icon } from "@/components/Icon";
 import { ActivityRow } from "@/components/ActivityRow";
 import { Avatar, AvatarStack, EmptyState, NetLabel, SectionTitle, TopBar, displayName } from "@/components/ui";
@@ -9,12 +10,12 @@ import { GroupMenu, DeleteSettlementButton, SimplifyToggle } from "./GroupContro
 
 export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
   const { id } = await params;
-  const ledger = getGroupLedger(Number(id));
+  const { userId, me } = await requireUser();
+  const ledger = getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
 
-  const me = getMe();
   const { group, members, debts, net, totalSpent } = ledger;
-  const people = new Map(listPeople().map((p) => [p.id, p]));
+  const people = new Map(listPeople(userId).map((p) => [p.id, p]));
   const memberIds = new Set(members.map((m) => m.id));
   const friendsNotInGroup = [...people.values()]
     .filter((p) => !p.isMe && !memberIds.has(p.id))

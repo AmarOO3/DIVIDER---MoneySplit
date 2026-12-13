@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { formatINR } from "@/lib/money";
 import { Icon } from "./Icon";
@@ -18,12 +19,28 @@ export function Avatar({
   name,
   size = 40,
   ring = false,
+  imageUrl,
 }: {
   id: number;
   name: string;
   size?: number;
   ring?: boolean;
+  /** Profile photo (e.g. from Google); falls back to initials. */
+  imageUrl?: string | null;
 }) {
+  if (imageUrl) {
+    return (
+      <Image
+        src={imageUrl}
+        alt={name}
+        width={size}
+        height={size}
+        className={`shrink-0 rounded-full object-cover ${ring ? "ring-2 ring-ink" : ""}`}
+        style={{ width: size, height: size }}
+        referrerPolicy="no-referrer"
+      />
+    );
+  }
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -42,12 +59,18 @@ export function Avatar({
   );
 }
 
-export function AvatarStack({ people, size = 28 }: { people: { id: number; name: string }[]; size?: number }) {
+export function AvatarStack({
+  people,
+  size = 28,
+}: {
+  people: { id: number; name: string; imageUrl?: string | null }[];
+  size?: number;
+}) {
   const shown = people.slice(0, 4);
   return (
     <span className="flex -space-x-2">
       {shown.map((p) => (
-        <Avatar key={p.id} id={p.id} name={p.name} size={size} ring />
+        <Avatar key={p.id} id={p.id} name={p.name} imageUrl={p.imageUrl} size={size} ring />
       ))}
       {people.length > shown.length && (
         <span

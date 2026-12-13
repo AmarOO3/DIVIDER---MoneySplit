@@ -1,23 +1,31 @@
-import { getMe, getOverview, listGroups, listPeople } from "@/lib/queries";
+import Link from "next/link";
+import { getOverview, listGroups, listPeople } from "@/lib/queries";
+import { requireUser } from "@/lib/session";
 import { formatINR } from "@/lib/money";
+import { Icon } from "@/components/Icon";
+import { DemoBanner } from "@/components/DemoBanner";
 import { Avatar, TopBar } from "@/components/ui";
 import { RenameForm } from "./RenameForm";
+import { SignOutButton } from "./SignOutButton";
 
-export default function MePage() {
-  const me = getMe();
-  const { owedToMe, iOwe } = getOverview();
+export default async function MePage() {
+  const { userId, me, email, isGuest } = await requireUser();
+  const { owedToMe, iOwe } = getOverview(userId);
   const stats = [
-    { label: "Groups", value: String(listGroups().length) },
-    { label: "Friends", value: String(listPeople().length - 1) },
+    { label: "Groups", value: String(listGroups(userId).length) },
+    { label: "Friends", value: String(listPeople(userId).length - 1) },
     { label: "Net", value: formatINR(owedToMe - iOwe) },
   ];
 
   return (
     <main>
       <TopBar title={<span className="text-2xl font-bold">You</span>} />
+      {isGuest && <DemoBanner />}
+
       <section className="mt-4 flex animate-rise flex-col items-center px-5">
-        <Avatar id={me.id} name={me.name === "You" ? "Me" : me.name} size={96} />
-        <p className="mt-3 text-2xl font-bold">{me.name === "You" ? "Set your name" : me.name}</p>
+        <Avatar id={me.id} name={me.name === "You" ? "Me" : me.name} imageUrl={me.imageUrl} size={96} />
+        <p className="mt-3 text-2xl font-bold">{me.name}</p>
+        <p className="text-sm text-muted">{isGuest ? "Guest demo account" : email}</p>
         <div className="mt-6 grid w-full grid-cols-3 gap-2.5">
           {stats.map((s) => (
             <div key={s.label} className="card px-3 py-3 text-center">
@@ -32,13 +40,18 @@ export default function MePage() {
         <RenameForm current={me.name === "You" ? "" : me.name} />
       </div>
 
-      <div className="card mx-5 mt-8 p-5 text-sm text-muted">
-        <p className="font-semibold text-text">Divider · v1 (local)</p>
-        <p className="mt-1">
-          No ads. No daily limits. Your data lives in a SQLite file on this computer
-          (<code className="text-text/80">data/divider.db</code>).
-        </p>
+      <div className="card mx-5 mt-8 divide-y divide-line overflow-hidden">
+        <Link href="/welcome?replay=1" className="flex items-center gap-3 px-4 py-4 hover:bg-card-2">
+          <Icon name="sparkle" className="h-5 w-5 text-brand" />
+          <span className="flex-1 font-medium">Replay the tutorial</span>
+          <Icon name="chevron" className="h-4 w-4 text-muted" />
+        </Link>
+        <SignOutButton isGuest={isGuest} />
       </div>
+
+      <p className="mx-5 mt-8 text-center text-xs text-muted">
+        Divider · no ads, no daily limits. Your groups are private to your account.
+      </p>
     </main>
   );
 }

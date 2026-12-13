@@ -8,7 +8,8 @@ import {
 } from "./balances";
 import type { Share, SplitInput, SplitType } from "./splits";
 
-export type Person = { id: number; name: string; isMe: boolean };
+export type Person = { id: number; name: string; isMe: boolean; imageUrl: string | null };
+export type Me = Person & { onboarded: boolean };
 export type Group = { id: number; name: string; emoji: string; simplify: boolean };
 
 export type ExpenseRow = {
@@ -36,8 +37,13 @@ export type SettlementRow = {
   createdAt: string;
 };
 
-type PersonDb = { id: number; name: string; is_me: number };
-const toPerson = (r: PersonDb): Person => ({ id: r.id, name: r.name, isMe: r.is_me === 1 });
+type PersonDb = { id: number; name: string; is_me: number; image_url: string | null; onboarded: number };
+const toPerson = (r: PersonDb): Person => ({
+  id: r.id,
+  name: r.name,
+  isMe: r.is_me === 1,
+  imageUrl: r.image_url,
+});
 
 type GroupDb = { id: number; name: string; emoji: string; simplify: number };
 const toGroup = (r: GroupDb): Group => ({
@@ -47,27 +53,51 @@ const toGroup = (r: GroupDb): Group => ({
   simplify: r.simplify === 1,
 });
 
-export function getMe(): Person {
-  return toPerson(db.prepare("SELECT * FROM people WHERE is_me = 1").get() as PersonDb);
+// Every read below is scoped to one account (ownerId = Better Auth user id).
+
+export function getMe(ownerId: string): Me | null {
+  const row = db.prepare("SELECT * FROM people WHERE owner_id = ? AND is_me = 1").get(ownerId) as
+    | PersonDb
+    | undefined;
+  return row ? { ...toPerson(row), onboarded: row.onboarded === 1 } : null;
 }
 
-export function listPeople(): Person[] {
+/** Returns the account's own "me" row, creating it on first sign-in. */
+export function ensureMe(ownerId: string, name: string, imageUrl: string | null): Me {
+  const existing = getMe(ownerId);
+  if (existing) return existing;
+  db.prepare("INSERT OR IGNORE INTO people (owner_id, name, is_me, image_url) VALUES (?, ?, 1, ?)").run(
+    ownerId,
+    name.trim() || "You",
+    imageUrl,
+  );
+  return getMe(ownerId)!;
+}
+
+export function listPeople(ownerId: string): Person[] {
   return (
-    db.prepare("SELECT * FROM people ORDER BY is_me DESC, name COLLATE NOCASE").all() as PersonDb[]
+    db
+      .prepare("SELECT * FROM people WHERE owner_id = ? ORDER BY is_me DESC, name COLLATE NOCASE")
+      .all(ownerId) as PersonDb[]
   ).map(toPerson);
 }
 
-export function listGroups(): Group[] {
+export function listGroups(ownerId: string): Group[] {
   return (
-    db.prepare("SELECT * FROM expense_groups ORDER BY created_at DESC, id DESC").all() as GroupDb[]
+    db
+      .prepare("SELECT * FROM expense_groups WHERE owner_id = ? ORDER BY created_at DESC, id DESC")
+      .all(ownerId) as GroupDb[]
   ).map(toGroup);
 }
 
-export function getGroup(id: number): Group | null {
-  const row = db.prepare("SELECT * FROM expense_groups WHERE id = ?").get(id) as GroupDb | undefined;
+export function getGroup(ownerId: string, id: number): Group | null {
+  const row = db
+    .prepare("SELECT * FROM expense_groups WHERE id = ? AND owner_id = ?")
+    .get(id, ownerId) as GroupDb | undefined;
   return row ? toGroup(row) : null;
 }
 
+/** Members of a group. Callers must have checked the group belongs to the account. */
 export function getMembers(groupId: number): Person[] {
   return (
     db
@@ -125,8 +155,13 @@ function hydrateExpenses(rows: ExpenseDb[]): ExpenseRow[] {
   }));
 }
 
-export function getExpense(id: number): ExpenseRow | null {
-  const row = db.prepare("SELECT * FROM expenses WHERE id = ?").get(id) as ExpenseDb | undefined;
+export function getExpense(ownerId: string, id: number): ExpenseRow | null {
+  const row = db
+    .prepare(
+      `SELECT e.* FROM expenses e JOIN expense_groups g ON g.id = e.group_id
+       WHERE e.id = ? AND g.owner_id = ?`,
+    )
+    .get(id, ownerId) as ExpenseDb | undefined;
   return row ? hydrateExpenses([row])[0] : null;
 }
 
@@ -173,8 +208,8 @@ export type GroupLedger = {
   totalSpent: number;
 };
 
-export function getGroupLedger(groupId: number): GroupLedger | null {
-  const group = getGroup(groupId);
+export function getGroupLedger(ownerId: string, groupId: number): GroupLedger | null {
+  const group = getGroup(ownerId, groupId);
   if (!group) return null;
   const expenses = groupExpenses(groupId);
   const settlements = groupSettlements(groupId);
@@ -194,14 +229,14 @@ export function getGroupLedger(groupId: number): GroupLedger | null {
 
 export type GroupSummary = Group & { members: Person[]; myNet: number; expenseCount: number };
 
-export function getGroupSummaries(): GroupSummary[] {
-  const me = getMe();
-  return listGroups().map((g) => {
-    const ledger = getGroupLedger(g.id)!;
+export function getGroupSummaries(ownerId: string): GroupSummary[] {
+  const me = getMe(ownerId);
+  return listGroups(ownerId).map((g) => {
+    const ledger = getGroupLedger(ownerId, g.id)!;
     return {
       ...g,
       members: ledger.members,
-      myNet: ledger.net.get(me.id) ?? 0,
+      myNet: me ? ledger.net.get(me.id) ?? 0 : 0,
       expenseCount: ledger.expenses.length,
     };
   });
@@ -218,15 +253,16 @@ export type FriendBalance = {
  * Your balance with each person, summed from the debts shown in each group
  * (simplified or not, following that group's setting).
  */
-export function getFriendBalances(): FriendBalance[] {
-  const me = getMe();
-  const others = listPeople().filter((p) => !p.isMe);
+export function getFriendBalances(ownerId: string): FriendBalance[] {
+  const me = getMe(ownerId);
+  if (!me) return [];
+  const others = listPeople(ownerId).filter((p) => !p.isMe);
   const map = new Map<number, FriendBalance>(
     others.map((p) => [p.id, { person: p, net: 0, byGroup: [] }]),
   );
 
-  for (const g of listGroups()) {
-    const ledger = getGroupLedger(g.id)!;
+  for (const g of listGroups(ownerId)) {
+    const ledger = getGroupLedger(ownerId, g.id)!;
     const perPerson = new Map<number, number>();
     for (const d of ledger.debts) {
       if (d.toId === me.id) perPerson.set(d.fromId, (perPerson.get(d.fromId) ?? 0) + d.amount);
@@ -244,8 +280,8 @@ export function getFriendBalances(): FriendBalance[] {
   );
 }
 
-export function getOverview() {
-  const friends = getFriendBalances();
+export function getOverview(ownerId: string) {
+  const friends = getFriendBalances(ownerId);
   const owedToMe = friends.filter((f) => f.net > 0).reduce((a, f) => a + f.net, 0);
   const iOwe = friends.filter((f) => f.net < 0).reduce((a, f) => a - f.net, 0);
   return { owedToMe, iOwe, net: owedToMe - iOwe, friends };
@@ -253,9 +289,9 @@ export function getOverview() {
 
 export type ActivityItem = (ExpenseRow | SettlementRow) & { groupName: string; groupEmoji: string };
 
-export function getRecentActivity(limit = 8): ActivityItem[] {
+export function getRecentActivity(ownerId: string, limit = 8): ActivityItem[] {
   const items: ActivityItem[] = [];
-  for (const g of listGroups()) {
+  for (const g of listGroups(ownerId)) {
     const extra = { groupName: g.name, groupEmoji: g.emoji };
     groupExpenses(g.id).forEach((e) => items.push({ ...e, ...extra }));
     groupSettlements(g.id).forEach((s) => items.push({ ...s, ...extra }));
