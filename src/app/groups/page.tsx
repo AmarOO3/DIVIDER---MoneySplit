@@ -6,7 +6,7 @@ import { AvatarStack, EmptyState, NetLabel, TopBar } from "@/components/ui";
 
 export default async function GroupsPage() {
   const { userId } = await requireUser();
-  const groups = getGroupSummaries(userId);
+  const groups = await getGroupSummaries(userId);
 
   return (
     <main>

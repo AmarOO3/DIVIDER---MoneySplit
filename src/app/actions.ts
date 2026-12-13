@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { db } from "@/lib/db";
+import { db, one } from "@/lib/db";
 import { cleanupExpiredDemos } from "@/lib/accounts";
 import { seedDemo } from "@/lib/demo";
 import {
@@ -32,9 +32,9 @@ function refreshAll() {
 }
 
 /** Runs a membership rule; turns its error into a message for the form. */
-function attempt(fn: () => void): ActionResult {
+async function attempt(fn: () => Promise<unknown>): Promise<ActionResult> {
   try {
-    fn();
+    await fn();
   } catch (e) {
     if (e instanceof MembershipError) return { error: e.message };
     throw e;
@@ -51,8 +51,8 @@ export async function createGroup(input: {
 }): Promise<ActionResult> {
   const { userId } = await requireUser();
   let groupId = 0;
-  const res = attempt(() => {
-    groupId = createGroupFor(userId, {
+  const res = await attempt(async () => {
+    groupId = await createGroupFor(userId, {
       name: input.name,
       emoji: input.emoji,
       friendMemberIds: input.memberIds,
@@ -70,25 +70,25 @@ export async function addMembers(input: {
   newMemberNames: string[];
 }): Promise<ActionResult> {
   const { userId } = await requireUser();
-  const res = attempt(() => addPeopleToGroup(userId, input.groupId, input.memberIds, input.newMemberNames));
+  const res = await attempt(() => addPeopleToGroup(userId, input.groupId, input.memberIds, input.newMemberNames));
   refreshAll();
   return res;
 }
 
 export async function setSimplify(groupId: number, simplify: boolean): Promise<void> {
   const { userId } = await requireUser();
-  const group = getGroup(userId, groupId);
+  const group = await getGroup(userId, groupId);
   if (group && can("toggleSimplify", { userId, createdBy: group.createdBy })) {
-    db.prepare("UPDATE expense_groups SET simplify = ? WHERE id = ?").run(simplify ? 1 : 0, groupId);
+    await db.query("UPDATE expense_groups SET simplify = $1 WHERE id = $2", [simplify, groupId]);
   }
   refreshAll();
 }
 
 export async function deleteGroup(groupId: number): Promise<void> {
   const { userId } = await requireUser();
-  const group = getGroup(userId, groupId);
+  const group = await getGroup(userId, groupId);
   if (group && can("deleteGroup", { userId, createdBy: group.createdBy })) {
-    db.prepare("DELETE FROM expense_groups WHERE id = ?").run(groupId);
+    await db.query("DELETE FROM expense_groups WHERE id = $1", [groupId]);
   }
   refreshAll();
   redirect("/groups");
@@ -100,7 +100,7 @@ export async function deleteGroup(groupId: number): Promise<void> {
 export async function getInviteToken(groupId: number): Promise<{ token?: string; error?: string }> {
   const { userId, isGuest } = await requireUser();
   try {
-    const token = getOrCreateInviteToken(userId, groupId, isGuest);
+    const token = await getOrCreateInviteToken(userId, groupId, isGuest);
     refreshAll();
     return { token };
   } catch (e) {
@@ -112,7 +112,7 @@ export async function getInviteToken(groupId: number): Promise<{ token?: string;
 export async function resetInvite(groupId: number): Promise<{ token?: string; error?: string }> {
   const { userId, isGuest } = await requireUser();
   try {
-    const token = resetInviteToken(userId, groupId, isGuest);
+    const token = await resetInviteToken(userId, groupId, isGuest);
     refreshAll();
     return { token };
   } catch (e) {
@@ -125,8 +125,8 @@ export async function joinGroup(token: string, claimMemberId: number | null): Pr
   const { userId, isGuest } = await requireUser();
   if (isGuest) return { error: "Sign in with Google to join a group" };
   let groupId = 0;
-  const res = attempt(() => {
-    groupId = joinByInvite(userId, token, claimMemberId);
+  const res = await attempt(async () => {
+    groupId = await joinByInvite(userId, token, claimMemberId);
   });
   if (res) return res;
   refreshAll();
@@ -135,7 +135,7 @@ export async function joinGroup(token: string, claimMemberId: number | null): Pr
 
 export async function leaveGroup(groupId: number): Promise<ActionResult> {
   const { userId } = await requireUser();
-  const res = attempt(() => leave(userId, groupId));
+  const res = await attempt(() => leave(userId, groupId));
   if (res) return res;
   refreshAll();
   redirect("/groups");
@@ -143,7 +143,7 @@ export async function leaveGroup(groupId: number): Promise<ActionResult> {
 
 export async function removeMember(groupId: number, memberId: number): Promise<ActionResult> {
   const { userId } = await requireUser();
-  const res = attempt(() => remove(userId, groupId, memberId));
+  const res = await attempt(() => remove(userId, groupId, memberId));
   refreshAll();
   return res;
 }
@@ -163,11 +163,11 @@ export async function saveExpense(input: {
   const description = input.description.trim().slice(0, 80);
   if (!description) return { error: "What was this for?" };
   if (!isDate(input.date)) return { error: "Pick a valid date" };
-  const group = getGroup(userId, input.groupId);
+  const group = await getGroup(userId, input.groupId);
   if (!group) return { error: "Group not found" };
 
   if (input.id) {
-    const existing = getExpense(userId, input.id);
+    const existing = await getExpense(userId, input.id);
     if (!existing || existing.groupId !== group.id) return { error: "Expense not found" };
     if (!can("editEntry", { userId, createdBy: group.createdBy, entryCreatedBy: existing.createdBy })) {
       return { error: "Only the person who added this, or the group admin, can change it" };
@@ -175,7 +175,7 @@ export async function saveExpense(input: {
   }
 
   // Past members stay valid on old expenses (their history is kept).
-  const memberIds = new Set(getMembers(group.id, userId).map((m) => m.id));
+  const memberIds = new Set((await getMembers(group.id, userId)).map((m) => m.id));
   if (!memberIds.has(input.payerId)) return { error: "The payer must be in this group" };
   if (splitPersonIds(input.split).some((id) => !memberIds.has(id))) {
     return { error: "Everyone in the split must be in this group" };
@@ -189,37 +189,38 @@ export async function saveExpense(input: {
     throw e;
   }
 
-  db.transaction(() => {
+  await db.transaction(async (tx) => {
     let id = input.id;
     const splitJson = JSON.stringify(input.split);
     if (id) {
-      db.prepare(
-        `UPDATE expenses SET description = ?, amount = ?, split_type = ?, split_input = ?, spent_on = ?
-         WHERE id = ? AND group_id = ?`,
-      ).run(description, input.amount, input.split.type, splitJson, input.date, id, group.id);
-      db.prepare("DELETE FROM expense_payers WHERE expense_id = ?").run(id);
-      db.prepare("DELETE FROM expense_shares WHERE expense_id = ?").run(id);
-    } else {
-      id = Number(
-        db
-          .prepare(
-            `INSERT INTO expenses (group_id, description, amount, split_type, split_input, spent_on, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(group.id, description, input.amount, input.split.type, splitJson, input.date, userId)
-          .lastInsertRowid,
+      await tx.query(
+        `UPDATE expenses SET description = $1, amount = $2, split_type = $3, split_input = $4, spent_on = $5
+         WHERE id = $6 AND group_id = $7`,
+        [description, input.amount, input.split.type, splitJson, input.date, id, group.id],
       );
+      await tx.query("DELETE FROM expense_payers WHERE expense_id = $1", [id]);
+      await tx.query("DELETE FROM expense_shares WHERE expense_id = $1", [id]);
+    } else {
+      id = (await one<{ id: number }>(
+        `INSERT INTO expenses (group_id, description, amount, split_type, split_input, spent_on, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [group.id, description, input.amount, input.split.type, splitJson, input.date, userId],
+        tx,
+      ))!.id;
     }
-    db.prepare("INSERT INTO expense_payers (expense_id, person_id, amount) VALUES (?, ?, ?)").run(
+    await tx.query("INSERT INTO expense_payers (expense_id, person_id, amount) VALUES ($1, $2, $3)", [
       id,
       input.payerId,
       input.amount,
-    );
-    const addShare = db.prepare(
-      "INSERT INTO expense_shares (expense_id, person_id, amount) VALUES (?, ?, ?)",
-    );
-    shares.forEach((s) => addShare.run(id, s.personId, s.amount));
-  })();
+    ]);
+    for (const s of shares) {
+      await tx.query("INSERT INTO expense_shares (expense_id, person_id, amount) VALUES ($1, $2, $3)", [
+        id,
+        s.personId,
+        s.amount,
+      ]);
+    }
+  });
 
   refreshAll();
   redirect(`/groups/${group.id}`);
@@ -227,14 +228,13 @@ export async function saveExpense(input: {
 
 export async function deleteExpense(id: number, groupId: number): Promise<void> {
   const { userId } = await requireUser();
-  const group = getGroup(userId, groupId);
-  const expense = getExpense(userId, id);
+  const [group, expense] = await Promise.all([getGroup(userId, groupId), getExpense(userId, id)]);
   if (
     group &&
     expense?.groupId === group.id &&
     can("deleteEntry", { userId, createdBy: group.createdBy, entryCreatedBy: expense.createdBy })
   ) {
-    db.prepare("DELETE FROM expenses WHERE id = ?").run(id);
+    await db.query("DELETE FROM expenses WHERE id = $1", [id]);
   }
   refreshAll();
   redirect(`/groups/${groupId}`);
@@ -255,16 +255,17 @@ export async function recordSettlement(input: {
   }
   if (input.fromId === input.toId) return { error: "Pick two different people" };
   if (!isDate(input.date)) return { error: "Pick a valid date" };
-  const group = getGroup(userId, input.groupId);
+  const group = await getGroup(userId, input.groupId);
   if (!group) return { error: "Group not found" };
-  const memberIds = new Set(getMembers(group.id, userId).map((m) => m.id));
+  const memberIds = new Set((await getMembers(group.id, userId)).map((m) => m.id));
   if (!memberIds.has(input.fromId) || !memberIds.has(input.toId)) {
     return { error: "Both people must be in this group" };
   }
 
-  db.prepare(
-    "INSERT INTO settlements (group_id, from_id, to_id, amount, paid_on, created_by) VALUES (?, ?, ?, ?, ?, ?)",
-  ).run(group.id, input.fromId, input.toId, input.amount, input.date, userId);
+  await db.query(
+    "INSERT INTO settlements (group_id, from_id, to_id, amount, paid_on, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
+    [group.id, input.fromId, input.toId, input.amount, input.date, userId],
+  );
 
   refreshAll();
   redirect(`/groups/${group.id}`);
@@ -272,16 +273,19 @@ export async function recordSettlement(input: {
 
 export async function deleteSettlement(id: number): Promise<void> {
   const { userId } = await requireUser();
-  const row = db.prepare("SELECT group_id, created_by FROM settlements WHERE id = ?").get(id) as
-    | { group_id: number; created_by: string | null }
-    | undefined;
-  const group = row ? getGroup(userId, row.group_id) : null;
+  const row = Number.isInteger(id)
+    ? await one<{ group_id: number; created_by: string | null }>(
+        "SELECT group_id, created_by FROM settlements WHERE id = $1",
+        [id],
+      )
+    : null;
+  const group = row ? await getGroup(userId, row.group_id) : null;
   if (
     row &&
     group &&
     can("deleteEntry", { userId, createdBy: group.createdBy, entryCreatedBy: row.created_by })
   ) {
-    db.prepare("DELETE FROM settlements WHERE id = ?").run(id);
+    await db.query("DELETE FROM settlements WHERE id = $1", [id]);
   }
   refreshAll();
 }
@@ -292,7 +296,7 @@ export async function renameMe(name: string): Promise<ActionResult> {
   const { userId } = await requireUser();
   const trimmed = name.trim().slice(0, 40);
   if (!trimmed) return { error: "Name can't be empty" };
-  db.prepare("UPDATE profiles SET name = ? WHERE user_id = ?").run(trimmed, userId);
+  await db.query("UPDATE profiles SET name = $1 WHERE user_id = $2", [trimmed, userId]);
   refreshAll();
 }
 
@@ -301,7 +305,7 @@ export async function completeSetup(input: { name: string; next: string }): Prom
   const { userId } = await requireUser();
   const name = input.name.trim().slice(0, 40);
   if (!name) return { error: "Tell us what to call you" };
-  db.prepare("UPDATE profiles SET name = ?, onboarded = 1 WHERE user_id = ?").run(name, userId);
+  await db.query("UPDATE profiles SET name = $1, onboarded = true WHERE user_id = $2", [name, userId]);
   refreshAll();
   // Only allow in-app destinations.
   redirect(input.next.startsWith("/groups/new") ? input.next : "/");
@@ -312,8 +316,8 @@ export async function completeSetup(input: { name: string; next: string }): Prom
 /** Called right after a guest signs in anonymously: fills their account with demo data. */
 export async function startDemo(): Promise<void> {
   const { userId, isGuest } = await requireUser();
-  cleanupExpiredDemos();
-  if (isGuest && listGroups(userId).length === 0) seedDemo(userId);
+  await cleanupExpiredDemos();
+  if (isGuest && (await listGroups(userId)).length === 0) await seedDemo(userId);
   refreshAll();
   redirect("/");
 }

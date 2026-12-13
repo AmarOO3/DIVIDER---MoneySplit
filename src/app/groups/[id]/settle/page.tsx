@@ -9,7 +9,7 @@ export default async function SettlePage({ params, searchParams }: PageProps<"/g
   const { id } = await params;
   const sp = await searchParams;
   const { userId } = await requireUser();
-  const ledger = getGroupLedger(userId, Number(id));
+  const ledger = await getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
   const me = { id: ledger.group.myMemberId };
 

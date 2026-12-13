@@ -18,7 +18,7 @@ export default async function WelcomePage({ searchParams }: PageProps<"/welcome"
   const signin = sp.signin === "1";
   // Only invite links are allowed as a destination.
   const next = typeof sp.next === "string" && /^\/join\/[\w-]+$/.test(sp.next) ? sp.next : undefined;
-  const invite = next ? getGroupByInvite(next.slice("/join/".length)) : null;
+  const invite = next ? await getGroupByInvite(next.slice("/join/".length)) : null;
 
   const session = await getSession();
   const isGuest = Boolean((session?.user as { isAnonymous?: boolean | null } | undefined)?.isAnonymous);

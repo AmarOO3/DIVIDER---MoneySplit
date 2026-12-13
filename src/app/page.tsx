@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { formatINR } from "@/lib/money";
 import { redirect } from "next/navigation";
-import { getGroupSummaries, getOverview, getPeopleMap, getRecentActivity } from "@/lib/queries";
+import { getHome } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { DemoBanner } from "@/components/DemoBanner";
@@ -20,10 +20,7 @@ function greeting() {
 export default async function HomePage() {
   const { userId, profile, isGuest } = await requireUser();
   if (!profile.onboarded && !isGuest) redirect("/setup");
-  const { owedToMe, iOwe, net, friends } = getOverview(userId);
-  const groups = getGroupSummaries(userId);
-  const activity = getRecentActivity(userId, 6);
-  const people = getPeopleMap(userId);
+  const { owedToMe, iOwe, net, friends, groups, activity, people } = await getHome(userId);
   const open = friends.filter((f) => f.net !== 0);
 
   return (

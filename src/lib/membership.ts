@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { db } from "./db";
+import { db, one, type Queryable } from "./db";
 import { can } from "./permissions";
 import { friendKey, getGroup, getGroupByInvite, getGroupLedger, getMembers, getPeopleMap, getProfile } from "./queries";
 
@@ -14,21 +14,18 @@ const cleanName = (n: string) => n.trim().slice(0, 40);
  * the user's other groups (a linked friend stays linked); `newNames` become
  * placeholders. Anyone already in the group is skipped.
  */
-export function addPeopleToGroup(
+export async function addPeopleToGroup(
   userId: string,
   groupId: number,
   friendMemberIds: number[],
   newNames: string[],
+  c: Queryable = db,
 ) {
-  const group = getGroup(userId, groupId);
+  const group = await getGroup(userId, groupId, c);
   if (!group) throw new MembershipError("Group not found");
 
-  const existing = getMembers(groupId, userId);
+  const [existing, known] = await Promise.all([getMembers(groupId, userId, c), getPeopleMap(userId, c)]);
   const taken = new Set(existing.filter((m) => !m.left).map(friendKey));
-  const known = getPeopleMap(userId);
-  const insert = db.prepare("INSERT INTO members (group_id, name, user_id) VALUES (?, ?, ?)");
-  const rejoin = db.prepare("UPDATE members SET left_at = NULL WHERE id = ?");
-
   const candidates = [
     ...friendMemberIds
       .map((id) => known.get(id))
@@ -37,65 +34,64 @@ export function addPeopleToGroup(
     ...newNames.map(cleanName).filter(Boolean).map((name) => ({ name, userId: null })),
   ];
 
-  db.transaction(() => {
-    for (const c of candidates) {
-      const key = friendKey(c);
-      if (taken.has(key)) continue;
-      taken.add(key);
-      // Someone who left before comes back as the same member (keeps their history).
-      const previous = existing.find((m) => m.left && friendKey(m) === key);
-      if (previous) rejoin.run(previous.id);
-      else insert.run(groupId, c.name, c.userId);
-    }
-  })();
+  for (const cand of candidates) {
+    const key = friendKey(cand);
+    if (taken.has(key)) continue;
+    taken.add(key);
+    // Someone who left before comes back as the same member (keeps their history).
+    const previous = existing.find((m) => m.left && friendKey(m) === key);
+    if (previous) await c.query("UPDATE members SET left_at = NULL WHERE id = $1", [previous.id]);
+    else await c.query("INSERT INTO members (group_id, name, user_id) VALUES ($1, $2, $3)", [groupId, cand.name, cand.userId]);
+  }
 }
 
 /** Creates a group with the user as admin and first member. Returns its id. */
-export function createGroupFor(
+export async function createGroupFor(
   userId: string,
   input: { name: string; emoji: string; friendMemberIds: number[]; newNames: string[] },
-): number {
+): Promise<number> {
   const name = input.name.trim();
   if (!name) throw new MembershipError("Give the group a name");
   if (name.length > 60) throw new MembershipError("That name is a bit long");
-  const profile = getProfile(userId);
+  const profile = await getProfile(userId);
   if (!profile) throw new MembershipError("Profile missing");
 
-  const id = db.transaction(() => {
-    const gid = Number(
-      db
-        .prepare("INSERT INTO expense_groups (created_by, name, emoji) VALUES (?, ?, ?)")
-        .run(userId, name, (input.emoji || "🍕").slice(0, 8)).lastInsertRowid,
-    );
-    db.prepare("INSERT INTO members (group_id, name, user_id) VALUES (?, ?, ?)").run(gid, profile.name, userId);
-    return gid;
-  })();
-  addPeopleToGroup(userId, id, input.friendMemberIds, input.newNames);
-  return id;
+  return db.transaction(async (tx) => {
+    const { id } = (await one<{ id: number }>(
+      "INSERT INTO expense_groups (created_by, name, emoji) VALUES ($1, $2, $3) RETURNING id",
+      [userId, name, (input.emoji || "🍕").slice(0, 8)],
+      tx,
+    ))!;
+    await tx.query("INSERT INTO members (group_id, name, user_id) VALUES ($1, $2, $3)", [id, profile.name, userId]);
+    await addPeopleToGroup(userId, id, input.friendMemberIds, input.newNames, tx);
+    return id;
+  });
 }
 
 /** Returns the group's invite token, creating one if needed. */
-export function getOrCreateInviteToken(userId: string, groupId: number, isGuest: boolean): string {
-  const group = getGroup(userId, groupId);
+export async function getOrCreateInviteToken(userId: string, groupId: number, isGuest: boolean): Promise<string> {
+  const group = await getGroup(userId, groupId);
   if (!group) throw new MembershipError("Group not found");
   if (!can("invite", { userId, createdBy: group.createdBy, isGuest })) {
     throw new MembershipError("Sign in with Google to invite friends");
   }
   if (group.inviteToken) return group.inviteToken;
-  const token = newToken();
-  db.prepare("UPDATE expense_groups SET invite_token = ? WHERE id = ? AND invite_token IS NULL").run(token, groupId);
-  return getGroup(userId, groupId)!.inviteToken!;
+  await db.query("UPDATE expense_groups SET invite_token = $1 WHERE id = $2 AND invite_token IS NULL", [
+    newToken(),
+    groupId,
+  ]);
+  return (await getGroup(userId, groupId))!.inviteToken!;
 }
 
 /** Replaces the invite link; the old one stops working. Admin only. */
-export function resetInviteToken(userId: string, groupId: number, isGuest: boolean): string {
-  const group = getGroup(userId, groupId);
+export async function resetInviteToken(userId: string, groupId: number, isGuest: boolean): Promise<string> {
+  const group = await getGroup(userId, groupId);
   if (!group) throw new MembershipError("Group not found");
   if (!can("resetInvite", { userId, createdBy: group.createdBy, isGuest })) {
     throw new MembershipError("Only the group admin can reset the link");
   }
   const token = newToken();
-  db.prepare("UPDATE expense_groups SET invite_token = ? WHERE id = ?").run(token, groupId);
+  await db.query("UPDATE expense_groups SET invite_token = $1 WHERE id = $2", [token, groupId]);
   return token;
 }
 
@@ -104,78 +100,78 @@ export function resetInviteToken(userId: string, groupId: number, isGuest: boole
  * user says is them ("That's me"); null joins as a new member.
  * Returns the group id. Joining twice is a no-op.
  */
-export function joinByInvite(userId: string, token: string, claimMemberId: number | null): number {
-  const preview = getGroupByInvite(token);
+export async function joinByInvite(userId: string, token: string, claimMemberId: number | null): Promise<number> {
+  const preview = await getGroupByInvite(token);
   if (!preview) throw new MembershipError("This invite link has expired. Ask for a new one.");
-  if (getGroup(userId, preview.id)) return preview.id;
-  const profile = getProfile(userId);
+  if (await getGroup(userId, preview.id)) return preview.id;
+  const profile = await getProfile(userId);
   if (!profile) throw new MembershipError("Profile missing");
 
-  db.transaction(() => {
-    const previous = db
-      .prepare("SELECT id FROM members WHERE group_id = ? AND user_id = ?")
-      .get(preview.id, userId) as { id: number } | undefined;
+  await db.transaction(async (tx) => {
+    const previous = await one<{ id: number }>(
+      "SELECT id FROM members WHERE group_id = $1 AND user_id = $2",
+      [preview.id, userId],
+      tx,
+    );
     if (previous) {
       // Left earlier and came back: same member, same history.
-      db.prepare("UPDATE members SET left_at = NULL WHERE id = ?").run(previous.id);
+      await tx.query("UPDATE members SET left_at = NULL WHERE id = $1", [previous.id]);
     } else if (claimMemberId !== null) {
-      const res = db
-        .prepare(
-          `UPDATE members SET user_id = ? WHERE id = ? AND group_id = ? AND user_id IS NULL AND left_at IS NULL`,
-        )
-        .run(userId, claimMemberId, preview.id);
-      if (res.changes === 0) throw new MembershipError("Someone already joined as that person");
+      const res = await tx.query(
+        "UPDATE members SET user_id = $1 WHERE id = $2 AND group_id = $3 AND user_id IS NULL AND left_at IS NULL",
+        [userId, claimMemberId, preview.id],
+      );
+      if (res.rowCount === 0) throw new MembershipError("Someone already joined as that person");
     } else {
-      db.prepare("INSERT INTO members (group_id, name, user_id) VALUES (?, ?, ?)").run(
+      await tx.query("INSERT INTO members (group_id, name, user_id) VALUES ($1, $2, $3)", [
         preview.id,
         profile.name,
         userId,
-      );
+      ]);
     }
     // Arriving through an invite counts as being set up.
-    db.prepare("UPDATE profiles SET onboarded = 1 WHERE user_id = ?").run(userId);
-  })();
+    await tx.query("UPDATE profiles SET onboarded = true WHERE user_id = $1", [userId]);
+  });
   return preview.id;
 }
 
-function assertSettled(userId: string, groupId: number, memberId: number, who: string) {
-  const ledger = getGroupLedger(userId, groupId)!;
+async function assertSettled(userId: string, groupId: number, memberId: number, who: string) {
+  const ledger = (await getGroupLedger(userId, groupId))!;
   if ((ledger.net.get(memberId) ?? 0) !== 0) {
     throw new MembershipError(`${who} need${who === "You" ? "" : "s"} to settle up to ₹0 first`);
   }
 }
 
 /** Leaves a group. Not for the admin, and only once your balance there is ₹0. */
-export function leaveGroup(userId: string, groupId: number) {
-  const group = getGroup(userId, groupId);
+export async function leaveGroup(userId: string, groupId: number) {
+  const group = await getGroup(userId, groupId);
   if (!group) throw new MembershipError("Group not found");
   if (!can("leave", { userId, createdBy: group.createdBy })) {
     throw new MembershipError("You made this group, so you can delete it but not leave it");
   }
-  assertSettled(userId, groupId, group.myMemberId, "You");
-  db.prepare("UPDATE members SET left_at = datetime('now') WHERE id = ?").run(group.myMemberId);
+  await assertSettled(userId, groupId, group.myMemberId, "You");
+  await db.query("UPDATE members SET left_at = now() WHERE id = $1", [group.myMemberId]);
 }
 
 /** Admin removes someone (only when their balance is ₹0). Unused placeholders are deleted outright. */
-export function removeMember(userId: string, groupId: number, memberId: number) {
-  const group = getGroup(userId, groupId);
+export async function removeMember(userId: string, groupId: number, memberId: number) {
+  const group = await getGroup(userId, groupId);
   if (!group) throw new MembershipError("Group not found");
   if (!can("removeMember", { userId, createdBy: group.createdBy })) {
     throw new MembershipError("Only the group admin can remove people");
   }
   if (memberId === group.myMemberId) throw new MembershipError("You can't remove yourself");
-  const member = getMembers(groupId, userId).find((m) => m.id === memberId && !m.left);
+  const member = (await getMembers(groupId, userId)).find((m) => m.id === memberId && !m.left);
   if (!member) throw new MembershipError("That person isn't in this group");
-  assertSettled(userId, groupId, memberId, member.name);
+  await assertSettled(userId, groupId, memberId, member.name);
 
-  const used = db
-    .prepare(
-      `SELECT 1 FROM expense_payers p JOIN expenses e ON e.id = p.expense_id WHERE e.group_id = ? AND p.person_id = ?
-       UNION SELECT 1 FROM expense_shares s JOIN expenses e ON e.id = s.expense_id WHERE e.group_id = ? AND s.person_id = ?
-       UNION SELECT 1 FROM settlements WHERE group_id = ? AND (from_id = ? OR to_id = ?)
-       LIMIT 1`,
-    )
-    .get(groupId, memberId, groupId, memberId, groupId, memberId, memberId);
-  if (used) db.prepare("UPDATE members SET left_at = datetime('now') WHERE id = ?").run(memberId);
-  else db.prepare("DELETE FROM members WHERE id = ?").run(memberId);
+  const used = await one(
+    `SELECT 1 FROM expense_payers WHERE person_id = $1
+     UNION ALL SELECT 1 FROM expense_shares WHERE person_id = $1
+     UNION ALL SELECT 1 FROM settlements WHERE from_id = $1 OR to_id = $1
+     LIMIT 1`,
+    [memberId],
+  );
+  if (used) await db.query("UPDATE members SET left_at = now() WHERE id = $1", [memberId]);
+  else await db.query("DELETE FROM members WHERE id = $1", [memberId]);
 }

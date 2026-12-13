@@ -8,7 +8,7 @@ import { AvatarStack, EmptyState, TopBar } from "@/components/ui";
 /** "Add expense" from Home: pick which group it belongs to. */
 export default async function PickGroupPage() {
   const { userId } = await requireUser();
-  const groups = getGroupSummaries(userId);
+  const groups = await getGroupSummaries(userId);
   if (groups.length === 1) redirect(`/groups/${groups[0].id}/expense/new`);
 
   return (

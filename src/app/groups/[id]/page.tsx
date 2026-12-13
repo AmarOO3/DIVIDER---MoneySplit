@@ -13,7 +13,7 @@ import { DeleteSettlementButton, GroupMenu, MembersButton, SimplifyToggle } from
 export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
   const { id } = await params;
   const { userId, isGuest } = await requireUser();
-  const ledger = getGroupLedger(userId, Number(id));
+  const ledger = await getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
 
   const { group, members, debts, net, totalSpent } = ledger;
@@ -50,7 +50,7 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
   return (
     <main>
       <AutoRefresh />
-      <TopBar back="/groups" right={<GroupMenu info={info} friends={listFriends(userId, group.id)} />} />
+      <TopBar back="/groups" right={<GroupMenu info={info} friends={await listFriends(userId, group.id)} />} />
 
       {/* Hero */}
       <section className="relative -mt-2 flex animate-rise flex-col items-center px-5 text-center">

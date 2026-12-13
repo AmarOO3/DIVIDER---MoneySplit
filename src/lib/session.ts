@@ -14,19 +14,26 @@ export type CurrentUser = {
   profile: Profile;
 };
 
-/**
- * Use at the top of every page and server action that touches data.
- * Sends signed-out visitors to /welcome; otherwise returns the account and its profile.
- */
-export async function requireUser(): Promise<CurrentUser> {
+/** Memoized per request so a page and its components share one lookup. */
+const currentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await getSession();
-  if (!session) redirect("/welcome");
+  if (!session) return null;
   const { user } = session;
   const isGuest = Boolean((user as { isAnonymous?: boolean | null }).isAnonymous);
   return {
     userId: user.id,
     email: user.email,
     isGuest,
-    profile: ensureProfile(user.id, isGuest ? "You" : user.name, user.image ?? null),
+    profile: await ensureProfile(user.id, isGuest ? "You" : user.name, user.image ?? null),
   };
+});
+
+/**
+ * Use at the top of every page and server action that touches data.
+ * Sends signed-out visitors to /welcome; otherwise returns the account and its profile.
+ */
+export async function requireUser(): Promise<CurrentUser> {
+  const user = await currentUser();
+  if (!user) redirect("/welcome");
+  return user;
 }

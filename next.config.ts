@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Every page reads live data from SQLite, so we render on each request
-  // instead of using Cache Components / partial prefetching.
+  // In-process Postgres used only by tests and never in production; keep it out of the bundle.
+  serverExternalPackages: ["@electric-sql/pglite"],
   images: {
     // Google profile photos.
     remotePatterns: [{ protocol: "https", hostname: "lh3.googleusercontent.com" }],

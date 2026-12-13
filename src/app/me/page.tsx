@@ -10,9 +10,9 @@ import { SignOutButton } from "./SignOutButton";
 
 export default async function MePage() {
   const { userId, profile: me, email, isGuest } = await requireUser();
-  const { owedToMe, iOwe, friends } = getOverview(userId);
+  const { owedToMe, iOwe, friends } = await getOverview(userId);
   const stats = [
-    { label: "Groups", value: String(listGroups(userId).length) },
+    { label: "Groups", value: String((await listGroups(userId)).length) },
     { label: "Friends", value: String(friends.length) },
     { label: "Net", value: formatINR(owedToMe - iOwe) },
   ];

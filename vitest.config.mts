@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   test: {
-    // Tests never touch your real data file.
-    env: { DIVIDER_DB_PATH: ":memory:" },
+    // Each test file gets a fresh in-process Postgres (PGlite), never your real data.
+    env: { DATABASE_URL: "pglite://memory" },
+    setupFiles: ["./src/test-setup.ts"],
   },
 });

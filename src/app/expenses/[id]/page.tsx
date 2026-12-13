@@ -18,9 +18,9 @@ const SPLIT_LABEL = {
 export default async function ExpensePage({ params }: PageProps<"/expenses/[id]">) {
   const { id } = await params;
   const { userId } = await requireUser();
-  const expense = getExpense(userId, Number(id));
+  const expense = await getExpense(userId, Number(id));
   if (!expense) notFound();
-  const ledger = getGroupLedger(userId, expense.groupId)!;
+  const ledger = (await getGroupLedger(userId, expense.groupId))!;
   const { group } = ledger;
   const editable = can("editEntry", { userId, createdBy: group.createdBy, entryCreatedBy: expense.createdBy });
 

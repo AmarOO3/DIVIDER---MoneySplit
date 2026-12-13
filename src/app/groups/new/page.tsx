@@ -7,7 +7,7 @@ export default async function NewGroupPage({ searchParams }: PageProps<"/groups/
   const { userId } = await requireUser();
   const sp = await searchParams;
   const str = (v: string | string[] | undefined) => (typeof v === "string" ? v.slice(0, 60) : undefined);
-  const friends = listFriends(userId);
+  const friends = await listFriends(userId);
   return (
     <main>
       <TopBar back="/groups" title="New group" />

@@ -11,7 +11,7 @@ export default async function JoinPage({ params }: PageProps<"/join/[token]">) {
   // Signed out: sign in first, then come straight back here.
   if (!(await getSession())) redirect(`/welcome?next=/join/${encodeURIComponent(token)}`);
   const { userId, isGuest, profile } = await requireUser();
-  const group = getGroupByInvite(token);
+  const group = await getGroupByInvite(token);
 
   if (!group) {
     return (
@@ -25,7 +25,7 @@ export default async function JoinPage({ params }: PageProps<"/join/[token]">) {
       </main>
     );
   }
-  if (getGroup(userId, group.id)) redirect(`/groups/${group.id}`);
+  if (await getGroup(userId, group.id)) redirect(`/groups/${group.id}`);
 
   const admin = group.members.find((m) => m.userId === group.createdBy);
   const unclaimed = group.members.filter((m) => m.userId === null).map((m) => ({ id: m.id, name: m.name }));

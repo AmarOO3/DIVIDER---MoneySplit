@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { all, db, one, type Queryable } from "./db";
 import {
   netBalances,
   pairwiseDebts,
@@ -10,6 +10,8 @@ import type { Share, SplitInput, SplitType } from "./splits";
 
 // Access rule for everything below: you can see a group if and only if you have
 // an active (not left) member row in it that is linked to your account.
+// Ledgers are loaded in bulk (a fixed handful of queries, however many groups),
+// which matters once the database is a network hop away.
 
 export type Profile = {
   userId: string;
@@ -71,41 +73,42 @@ export type SettlementRow = {
   createdByName: string | null;
 };
 
+const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
+
 // ---------------------------------------------------------------- profiles
 
 const avatarIdFor = (userId: string) =>
   [...userId].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 100_000, 7);
 
-type ProfileDb = { user_id: string; name: string; image_url: string | null; onboarded: number };
+type ProfileDb = { user_id: string; name: string; image_url: string | null; onboarded: boolean };
 const toProfile = (r: ProfileDb): Profile => ({
   userId: r.user_id,
   name: r.name,
   imageUrl: r.image_url,
-  onboarded: r.onboarded === 1,
+  onboarded: r.onboarded,
   avatarId: avatarIdFor(r.user_id),
 });
 
-export function getProfile(userId: string): Profile | null {
-  const row = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId) as ProfileDb | undefined;
+export async function getProfile(userId: string, c: Queryable = db): Promise<Profile | null> {
+  const row = await one<ProfileDb>("SELECT * FROM profiles WHERE user_id = $1", [userId], c);
   return row ? toProfile(row) : null;
 }
 
 /** Returns the account's profile, creating it on first sign-in and keeping the photo fresh. */
-export function ensureProfile(userId: string, name: string, imageUrl: string | null): Profile {
-  const existing = getProfile(userId);
+export async function ensureProfile(userId: string, name: string, imageUrl: string | null): Promise<Profile> {
+  const existing = await getProfile(userId);
   if (existing) {
     if (imageUrl && existing.imageUrl !== imageUrl) {
-      db.prepare("UPDATE profiles SET image_url = ? WHERE user_id = ?").run(imageUrl, userId);
+      await db.query("UPDATE profiles SET image_url = $1 WHERE user_id = $2", [imageUrl, userId]);
       return { ...existing, imageUrl };
     }
     return existing;
   }
-  db.prepare("INSERT OR IGNORE INTO profiles (user_id, name, image_url) VALUES (?, ?, ?)").run(
-    userId,
-    name.trim().slice(0, 40) || "You",
-    imageUrl,
+  await db.query(
+    "INSERT INTO profiles (user_id, name, image_url) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO NOTHING",
+    [userId, name.trim().slice(0, 40) || "You", imageUrl],
   );
-  return getProfile(userId)!;
+  return (await getProfile(userId))!;
 }
 
 // ------------------------------------------------------------------ groups
@@ -114,7 +117,7 @@ type GroupDb = {
   id: number;
   name: string;
   emoji: string;
-  simplify: number;
+  simplify: boolean;
   created_by: string;
   invite_token: string | null;
   my_member_id: number;
@@ -124,7 +127,7 @@ const toGroupAccess = (r: GroupDb, userId: string): GroupAccess => ({
   id: r.id,
   name: r.name,
   emoji: r.emoji,
-  simplify: r.simplify === 1,
+  simplify: r.simplify,
   createdBy: r.created_by,
   inviteToken: r.invite_token,
   myMemberId: r.my_member_id,
@@ -134,39 +137,45 @@ const toGroupAccess = (r: GroupDb, userId: string): GroupAccess => ({
 const GROUP_FOR_USER = `
   SELECT g.*, m.id AS my_member_id
   FROM expense_groups g JOIN members m ON m.group_id = g.id
-  WHERE m.user_id = ? AND m.left_at IS NULL`;
+  WHERE m.user_id = $1 AND m.left_at IS NULL`;
 
-export function listGroups(userId: string): GroupAccess[] {
-  return (
-    db.prepare(`${GROUP_FOR_USER} ORDER BY g.created_at DESC, g.id DESC`).all(userId) as GroupDb[]
-  ).map((r) => toGroupAccess(r, userId));
+export async function listGroups(userId: string, c: Queryable = db): Promise<GroupAccess[]> {
+  return (await all<GroupDb>(`${GROUP_FOR_USER} ORDER BY g.created_at DESC, g.id DESC`, [userId], c)).map(
+    (r) => toGroupAccess(r, userId),
+  );
 }
 
 /** The group, if the user is an active member of it. */
-export function getGroup(userId: string, id: number): GroupAccess | null {
-  const row = db.prepare(`${GROUP_FOR_USER} AND g.id = ?`).get(userId, id) as GroupDb | undefined;
+export async function getGroup(userId: string, id: number, c: Queryable = db): Promise<GroupAccess | null> {
+  if (!Number.isInteger(id)) return null;
+  const row = await one<GroupDb>(`${GROUP_FOR_USER} AND g.id = $2`, [userId, id], c);
   return row ? toGroupAccess(row, userId) : null;
 }
 
 /** Public preview of a group for the join screen (no balances). */
-export function getGroupByInvite(token: string): (Group & { members: Person[] }) | null {
+export async function getGroupByInvite(token: string): Promise<(Group & { members: Person[] }) | null> {
   if (!token) return null;
-  const row = db.prepare("SELECT * FROM expense_groups WHERE invite_token = ?").get(token) as
-    | Omit<GroupDb, "my_member_id">
-    | undefined;
+  const row = await one<Omit<GroupDb, "my_member_id">>("SELECT * FROM expense_groups WHERE invite_token = $1", [token]);
   if (!row) return null;
   return {
     id: row.id,
     name: row.name,
     emoji: row.emoji,
-    simplify: row.simplify === 1,
+    simplify: row.simplify,
     createdBy: row.created_by,
     inviteToken: row.invite_token,
-    members: getMembers(row.id, "").filter((m) => !m.left),
+    members: (await getMembers(row.id, "")).filter((m) => !m.left),
   };
 }
 
-type MemberDb = { id: number; name: string; user_id: string | null; left_at: string | null; image_url: string | null };
+type MemberDb = {
+  id: number;
+  group_id: number;
+  name: string;
+  user_id: string | null;
+  left_at: unknown;
+  image_url: string | null;
+};
 const toPerson = (r: MemberDb, viewerId: string): Person => ({
   id: r.id,
   name: r.name,
@@ -177,32 +186,28 @@ const toPerson = (r: MemberDb, viewerId: string): Person => ({
 });
 
 const MEMBER_SELECT = `
-  SELECT m.id, COALESCE(p.name, m.name) AS name, m.user_id, m.left_at, p.image_url, m.group_id
+  SELECT m.id, m.group_id, COALESCE(p.name, m.name) AS name, m.user_id, m.left_at, p.image_url
   FROM members m LEFT JOIN profiles p ON p.user_id = m.user_id`;
+const MEMBER_ORDER = `ORDER BY COALESCE(m.user_id = $2, false) DESC, m.left_at IS NOT NULL, lower(COALESCE(p.name, m.name))`;
 
 /**
  * Everyone in a group, including people who left (their history stays).
  * Callers must have checked the viewer can see the group.
  */
-export function getMembers(groupId: number, viewerId: string): Person[] {
-  return (
-    db
-      .prepare(
-        `${MEMBER_SELECT} WHERE m.group_id = ?
-         ORDER BY COALESCE(m.user_id = ?, 0) DESC, m.left_at IS NOT NULL, name COLLATE NOCASE`,
-      )
-      .all(groupId, viewerId) as MemberDb[]
-  ).map((r) => toPerson(r, viewerId));
+export async function getMembers(groupId: number, viewerId: string, c: Queryable = db): Promise<Person[]> {
+  return (await all<MemberDb>(`${MEMBER_SELECT} WHERE m.group_id = $1 ${MEMBER_ORDER}`, [groupId, viewerId], c)).map(
+    (r) => toPerson(r, viewerId),
+  );
 }
 
 /** Every member of every group the user is in, keyed by member id (for activity feeds). */
-export function getPeopleMap(userId: string): Map<number, Person> {
-  const rows = db
-    .prepare(
-      `${MEMBER_SELECT} WHERE m.group_id IN
-         (SELECT group_id FROM members WHERE user_id = ? AND left_at IS NULL)`,
-    )
-    .all(userId) as MemberDb[];
+export async function getPeopleMap(userId: string, c: Queryable = db): Promise<Map<number, Person>> {
+  const rows = await all<MemberDb>(
+    `${MEMBER_SELECT} WHERE m.group_id IN
+       (SELECT group_id FROM members WHERE user_id = $1 AND left_at IS NULL)`,
+    [userId],
+    c,
+  );
   return new Map(rows.map((r) => [r.id, toPerson(r, userId)]));
 }
 
@@ -214,15 +219,19 @@ export const friendKey = (p: { userId: string | null; name: string }) =>
  * People the user already shares a group with, one entry each, for "add people"
  * pickers. `id` is one of that person's member rows (used to copy them over).
  */
-export function listFriends(userId: string, excludeGroupId?: number): { id: number; name: string }[] {
-  const exclude = new Set(
-    excludeGroupId ? getMembers(excludeGroupId, userId).filter((m) => !m.left).map(friendKey) : [],
-  );
+export async function listFriends(userId: string, excludeGroupId?: number): Promise<{ id: number; name: string }[]> {
+  const rows = (
+    await all<MemberDb>(
+      `${MEMBER_SELECT} WHERE m.left_at IS NULL AND m.group_id IN
+         (SELECT group_id FROM members WHERE user_id = $1 AND left_at IS NULL)`,
+      [userId],
+    )
+  ).filter((r) => r.user_id !== userId);
+  const exclude = new Set(rows.filter((r) => r.group_id === excludeGroupId).map((r) => friendKey(toPerson(r, userId))));
   const seen = new Map<string, { id: number; name: string }>();
-  for (const p of getPeopleMap(userId).values()) {
-    if (p.isMe || p.left) continue;
-    const key = friendKey(p);
-    if (!exclude.has(key) && !seen.has(key)) seen.set(key, { id: p.id, name: p.name });
+  for (const r of rows) {
+    const key = friendKey(toPerson(r, userId));
+    if (!exclude.has(key) && !seen.has(key)) seen.set(key, { id: r.id, name: r.name });
   }
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -237,25 +246,33 @@ type ExpenseDb = {
   split_type: SplitType;
   split_input: string;
   spent_on: string;
-  created_at: string;
+  created_at: unknown;
   created_by: string | null;
   created_by_name: string | null;
 };
 
-const EXPENSE_SELECT = `
-  SELECT e.*, p.name AS created_by_name
-  FROM expenses e LEFT JOIN profiles p ON p.user_id = e.created_by`;
+type SettlementDb = {
+  id: number;
+  group_id: number;
+  from_id: number;
+  to_id: number;
+  amount: number;
+  paid_on: string;
+  created_at: unknown;
+  created_by: string | null;
+  created_by_name: string | null;
+};
 
-function hydrateExpenses(rows: ExpenseDb[]): ExpenseRow[] {
+async function hydrateExpenses(rows: ExpenseDb[], c: Queryable = db): Promise<ExpenseRow[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const marks = ids.map(() => "?").join(",");
   const lines = (table: string) =>
-    db
-      .prepare(`SELECT expense_id, person_id, amount FROM ${table} WHERE expense_id IN (${marks})`)
-      .all(...ids) as { expense_id: number; person_id: number; amount: number }[];
-
-  const byExpense = (list: ReturnType<typeof lines>) => {
+    all<{ expense_id: number; person_id: number; amount: number }>(
+      `SELECT expense_id, person_id, amount FROM ${table} WHERE expense_id = ANY($1::int[])`,
+      [ids],
+      c,
+    );
+  const byExpense = (list: { expense_id: number; person_id: number; amount: number }[]) => {
     const m = new Map<number, Share[]>();
     for (const l of list) {
       if (!m.has(l.expense_id)) m.set(l.expense_id, []);
@@ -263,8 +280,9 @@ function hydrateExpenses(rows: ExpenseDb[]): ExpenseRow[] {
     }
     return m;
   };
-  const payers = byExpense(lines("expense_payers"));
-  const shares = byExpense(lines("expense_shares"));
+  const [payerRows, shareRows] = await Promise.all([lines("expense_payers"), lines("expense_shares")]);
+  const payers = byExpense(payerRows);
+  const shares = byExpense(shareRows);
 
   return rows.map((r) => ({
     kind: "expense",
@@ -275,7 +293,7 @@ function hydrateExpenses(rows: ExpenseDb[]): ExpenseRow[] {
     splitType: r.split_type,
     splitInput: JSON.parse(r.split_input) as SplitInput,
     date: r.spent_on,
-    createdAt: r.created_at,
+    createdAt: iso(r.created_at),
     createdBy: r.created_by,
     createdByName: r.created_by_name,
     payers: payers.get(r.id) ?? [],
@@ -283,57 +301,31 @@ function hydrateExpenses(rows: ExpenseDb[]): ExpenseRow[] {
   }));
 }
 
+const toSettlement = (r: SettlementDb): SettlementRow => ({
+  kind: "settlement",
+  id: r.id,
+  groupId: r.group_id,
+  fromId: r.from_id,
+  toId: r.to_id,
+  amount: r.amount,
+  date: r.paid_on,
+  createdAt: iso(r.created_at),
+  createdBy: r.created_by,
+  createdByName: r.created_by_name,
+});
+
 /** An expense, if the user is in its group. */
-export function getExpense(userId: string, id: number): ExpenseRow | null {
-  const row = db
-    .prepare(
-      `${EXPENSE_SELECT}
-       WHERE e.id = ? AND EXISTS (SELECT 1 FROM members m
-         WHERE m.group_id = e.group_id AND m.user_id = ? AND m.left_at IS NULL)`,
-    )
-    .get(id, userId) as ExpenseDb | undefined;
-  return row ? hydrateExpenses([row])[0] : null;
-}
-
-function groupExpenses(groupId: number): ExpenseRow[] {
-  return hydrateExpenses(
-    db
-      .prepare(`${EXPENSE_SELECT} WHERE e.group_id = ? ORDER BY e.spent_on DESC, e.created_at DESC, e.id DESC`)
-      .all(groupId) as ExpenseDb[],
+export async function getExpense(userId: string, id: number, c: Queryable = db): Promise<ExpenseRow | null> {
+  if (!Number.isInteger(id)) return null;
+  const row = await one<ExpenseDb>(
+    `SELECT e.*, p.name AS created_by_name
+     FROM expenses e LEFT JOIN profiles p ON p.user_id = e.created_by
+     WHERE e.id = $1 AND EXISTS (SELECT 1 FROM members m
+       WHERE m.group_id = e.group_id AND m.user_id = $2 AND m.left_at IS NULL)`,
+    [id, userId],
+    c,
   );
-}
-
-function groupSettlements(groupId: number): SettlementRow[] {
-  return (
-    db
-      .prepare(
-        `SELECT s.*, p.name AS created_by_name
-         FROM settlements s LEFT JOIN profiles p ON p.user_id = s.created_by
-         WHERE s.group_id = ? ORDER BY s.paid_on DESC, s.created_at DESC, s.id DESC`,
-      )
-      .all(groupId) as {
-      id: number;
-      group_id: number;
-      from_id: number;
-      to_id: number;
-      amount: number;
-      paid_on: string;
-      created_at: string;
-      created_by: string | null;
-      created_by_name: string | null;
-    }[]
-  ).map((r) => ({
-    kind: "settlement",
-    id: r.id,
-    groupId: r.group_id,
-    fromId: r.from_id,
-    toId: r.to_id,
-    amount: r.amount,
-    date: r.paid_on,
-    createdAt: r.created_at,
-    createdBy: r.created_by,
-    createdByName: r.created_by_name,
-  }));
+  return row ? (await hydrateExpenses([row], c))[0] : null;
 }
 
 // ----------------------------------------------------------------- ledgers
@@ -351,39 +343,72 @@ export type GroupLedger = {
   totalSpent: number;
 };
 
-export function getGroupLedger(userId: string, groupId: number): GroupLedger | null {
-  const group = getGroup(userId, groupId);
+/** Full ledgers for the given groups (already access-checked), in their order. */
+async function loadLedgers(userId: string, groups: GroupAccess[], c: Queryable = db): Promise<GroupLedger[]> {
+  if (groups.length === 0) return [];
+  const ids = groups.map((g) => g.id);
+  const [memberRows, expenseRows, settlementRows] = await Promise.all([
+    all<MemberDb>(`${MEMBER_SELECT} WHERE m.group_id = ANY($1::int[]) ${MEMBER_ORDER}`, [ids, userId], c),
+    all<ExpenseDb>(
+      `SELECT e.*, p.name AS created_by_name
+       FROM expenses e LEFT JOIN profiles p ON p.user_id = e.created_by
+       WHERE e.group_id = ANY($1::int[]) ORDER BY e.spent_on DESC, e.created_at DESC, e.id DESC`,
+      [ids],
+      c,
+    ),
+    all<SettlementDb>(
+      `SELECT s.*, p.name AS created_by_name
+       FROM settlements s LEFT JOIN profiles p ON p.user_id = s.created_by
+       WHERE s.group_id = ANY($1::int[]) ORDER BY s.paid_on DESC, s.created_at DESC, s.id DESC`,
+      [ids],
+      c,
+    ),
+  ]);
+  const expenses = await hydrateExpenses(expenseRows, c);
+
+  return groups.map((group) => {
+    const members = memberRows.filter((m) => m.group_id === group.id).map((m) => toPerson(m, userId));
+    const ex = expenses.filter((e) => e.groupId === group.id);
+    const st = settlementRows.filter((s) => s.group_id === group.id).map(toSettlement);
+    const ledger: LedgerExpense[] = ex;
+    const net = netBalances(ledger, st);
+    return {
+      group,
+      members,
+      activeMembers: members.filter((m) => !m.left),
+      expenses: ex,
+      settlements: st,
+      net,
+      debts: group.simplify ? simplifyDebts(net) : pairwiseDebts(ledger, st),
+      totalSpent: ex.reduce((a, e) => a + e.amount, 0),
+    };
+  });
+}
+
+export async function getGroupLedger(userId: string, groupId: number, c: Queryable = db): Promise<GroupLedger | null> {
+  const group = await getGroup(userId, groupId, c);
   if (!group) return null;
-  const expenses = groupExpenses(groupId);
-  const settlements = groupSettlements(groupId);
-  const ledger: LedgerExpense[] = expenses;
-  const net = netBalances(ledger, settlements);
-  const debts = group.simplify ? simplifyDebts(net) : pairwiseDebts(ledger, settlements);
-  const members = getMembers(groupId, userId);
-  return {
-    group,
-    members,
-    activeMembers: members.filter((m) => !m.left),
-    expenses,
-    settlements,
-    net,
-    debts,
-    totalSpent: expenses.reduce((a, e) => a + e.amount, 0),
-  };
+  return (await loadLedgers(userId, [group], c))[0];
+}
+
+/** Every ledger the user can see. */
+export async function getAllLedgers(userId: string): Promise<GroupLedger[]> {
+  return loadLedgers(userId, await listGroups(userId));
 }
 
 export type GroupSummary = GroupAccess & { members: Person[]; myNet: number; expenseCount: number };
 
-export function getGroupSummaries(userId: string): GroupSummary[] {
-  return listGroups(userId).map((g) => {
-    const ledger = getGroupLedger(userId, g.id)!;
-    return {
-      ...g,
-      members: ledger.activeMembers,
-      myNet: ledger.net.get(g.myMemberId) ?? 0,
-      expenseCount: ledger.expenses.length,
-    };
-  });
+export function summarize(ledgers: GroupLedger[]): GroupSummary[] {
+  return ledgers.map(({ group, activeMembers, net, expenses }) => ({
+    ...group,
+    members: activeMembers,
+    myNet: net.get(group.myMemberId) ?? 0,
+    expenseCount: expenses.length,
+  }));
+}
+
+export async function getGroupSummaries(userId: string): Promise<GroupSummary[]> {
+  return summarize(await getAllLedgers(userId));
 }
 
 export type FriendBalance = {
@@ -398,17 +423,16 @@ export type FriendBalance = {
  * Your balance with each person across every group you share, summed from the
  * debts shown in each group (simplified or not, following that group's setting).
  */
-export function getFriendBalances(userId: string): FriendBalance[] {
+export function friendBalances(ledgers: GroupLedger[]): FriendBalance[] {
   const map = new Map<string, FriendBalance>();
-  for (const g of listGroups(userId)) {
-    const ledger = getGroupLedger(userId, g.id)!;
+  for (const { group: g, debts, members } of ledgers) {
     const me = g.myMemberId;
     const perMember = new Map<number, number>();
-    for (const d of ledger.debts) {
+    for (const d of debts) {
       if (d.toId === me) perMember.set(d.fromId, (perMember.get(d.fromId) ?? 0) + d.amount);
       if (d.fromId === me) perMember.set(d.toId, (perMember.get(d.toId) ?? 0) - d.amount);
     }
-    for (const m of ledger.members) {
+    for (const m of members) {
       if (m.isMe) continue;
       const net = perMember.get(m.id) ?? 0;
       if (m.left && net === 0) continue;
@@ -426,11 +450,15 @@ export function getFriendBalances(userId: string): FriendBalance[] {
   );
 }
 
-export function getOverview(userId: string) {
-  const friends = getFriendBalances(userId);
+export function overview(ledgers: GroupLedger[]) {
+  const friends = friendBalances(ledgers);
   const owedToMe = friends.filter((f) => f.net > 0).reduce((a, f) => a + f.net, 0);
   const iOwe = friends.filter((f) => f.net < 0).reduce((a, f) => a - f.net, 0);
   return { owedToMe, iOwe, net: owedToMe - iOwe, friends };
+}
+
+export async function getOverview(userId: string) {
+  return overview(await getAllLedgers(userId));
 }
 
 export type ActivityItem = (ExpenseRow | SettlementRow) & {
@@ -439,14 +467,26 @@ export type ActivityItem = (ExpenseRow | SettlementRow) & {
   myMemberId: number;
 };
 
-export function getRecentActivity(userId: string, limit = 8): ActivityItem[] {
+export function recentActivity(ledgers: GroupLedger[], limit = 8): ActivityItem[] {
   const items: ActivityItem[] = [];
-  for (const g of listGroups(userId)) {
+  for (const { group: g, expenses, settlements } of ledgers) {
     const extra = { groupName: g.name, groupEmoji: g.emoji, myMemberId: g.myMemberId };
-    groupExpenses(g.id).forEach((e) => items.push({ ...e, ...extra }));
-    groupSettlements(g.id).forEach((s) => items.push({ ...s, ...extra }));
+    expenses.forEach((e) => items.push({ ...e, ...extra }));
+    settlements.forEach((s) => items.push({ ...s, ...extra }));
   }
   return sortActivity(items).slice(0, limit);
+}
+
+/** Everything the home screen needs, from one bulk load. */
+export async function getHome(userId: string) {
+  const ledgers = await getAllLedgers(userId);
+  const people = new Map(ledgers.flatMap((l) => l.members.map((m) => [m.id, m] as const)));
+  return {
+    ...overview(ledgers),
+    groups: summarize(ledgers),
+    activity: recentActivity(ledgers, 6),
+    people,
+  };
 }
 
 export function sortActivity<T extends { date: string; createdAt: string }>(items: T[]): T[] {

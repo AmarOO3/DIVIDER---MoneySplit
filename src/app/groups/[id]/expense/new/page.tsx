@@ -8,7 +8,7 @@ import { TopBar } from "@/components/ui";
 export default async function NewExpensePage({ params }: PageProps<"/groups/[id]/expense/new">) {
   const { id } = await params;
   const { userId } = await requireUser();
-  const ledger = getGroupLedger(userId, Number(id));
+  const ledger = await getGroupLedger(userId, Number(id));
   if (!ledger) notFound();
   const { group } = ledger;
 

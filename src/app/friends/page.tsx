@@ -6,7 +6,7 @@ import { Avatar, EmptyState, TopBar } from "@/components/ui";
 
 export default async function FriendsPage() {
   const { userId } = await requireUser();
-  const { friends, owedToMe, iOwe } = getOverview(userId);
+  const { friends, owedToMe, iOwe } = await getOverview(userId);
 
   return (
     <main>
