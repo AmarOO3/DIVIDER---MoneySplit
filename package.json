@@ -1,5 +1,5 @@
 {
-  "name": "hisaab",
+  "name": "divider",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:reset": "tsx scripts/db.ts reset",
+    "db:demo": "tsx scripts/db.ts demo"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",
@@ -24,6 +26,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
     "typescript": "^5",
     "vitest": "^3.2.7"
   }

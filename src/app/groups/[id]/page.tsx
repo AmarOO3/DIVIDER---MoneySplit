@@ -125,7 +125,7 @@ export default async function GroupPage({ params }: PageProps<"/groups/[id]">) {
           <EmptyState
             emoji="🧾"
             title="No expenses yet"
-            body="Add the first bill and Hisaab will keep track of who owes whom."
+            body="Add the first bill and Divider will keep track of who owes whom."
           />
         </div>
       ) : (

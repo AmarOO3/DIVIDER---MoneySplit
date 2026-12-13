@@ -9,7 +9,7 @@ const outfit = Outfit({ variable: "--font-outfit", subsets: ["latin"] });
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Hisaab: split expenses, no limits",
+  title: "Divider: split expenses, no limits",
   description: "Track shared expenses and who owes whom. No ads, no daily limits.",
 };
 

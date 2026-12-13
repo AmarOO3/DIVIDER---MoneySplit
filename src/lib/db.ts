@@ -65,7 +65,7 @@ CREATE INDEX IF NOT EXISTS idx_settlements_group ON settlements(group_id);
 
 function open(): Database.Database {
   const file =
-    process.env.HISAAB_DB_PATH ?? path.join(process.cwd(), "data", "hisaab.db");
+    process.env.DIVIDER_DB_PATH ?? path.join(process.cwd(), "data", "divider.db");
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
 
   const db = new Database(file);
@@ -79,6 +79,6 @@ function open(): Database.Database {
 }
 
 // Reuse one connection across hot reloads in development.
-const globalForDb = globalThis as unknown as { __hisaabDb?: Database.Database };
-export const db = globalForDb.__hisaabDb ?? open();
-if (process.env.NODE_ENV !== "production") globalForDb.__hisaabDb = db;
+const globalForDb = globalThis as unknown as { __dividerDb?: Database.Database };
+export const db = globalForDb.__dividerDb ?? open();
+if (process.env.NODE_ENV !== "production") globalForDb.__dividerDb = db;

@@ -1,8 +1,8 @@
-# Hisaab
+# Divider
 
 **Split shared expenses with friends. No ads, no daily limits.**
 
-Hisaab (Hindi for "the accounts") is a mobile-first expense splitter. You add groups, log who paid for what,
+Divider is a mobile-first expense splitter. You add groups, log who paid for what,
 and it works out who owes whom, with the fewest payments needed to settle up.
 
 Version 1 runs locally on one machine with a SQLite database. It's built so the same code can move to the
@@ -36,10 +36,14 @@ cloud (v2) and then become multi-user (v3).
 npm install
 npm run dev      # http://localhost:3000
 npm test         # split and balance math tests
+npm run db:demo  # load demo data (3 groups) for screenshots
+npm run db:reset # wipe everything and start fresh
 ```
 
-The database is created automatically at `data/hisaab.db` (git-ignored). To use a different path, set
-`HISAAB_DB_PATH`.
+Requires Node.js 22 or newer.
+
+The database is created automatically at `data/divider.db` (git-ignored). To use a different path, set
+`DIVIDER_DB_PATH`.
 
 ## How the money math works
 

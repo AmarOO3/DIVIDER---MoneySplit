@@ -27,7 +27,7 @@ export default function HomePage() {
       <header className="flex items-center justify-between px-5 pt-6">
         <div>
           <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-brand">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand" /> Hisaab
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand" /> Divider
           </p>
           <h1 className="mt-1 text-[26px] font-bold leading-tight">
             {greeting()}

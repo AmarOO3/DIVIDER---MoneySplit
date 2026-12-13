@@ -33,10 +33,10 @@ export default function MePage() {
       </div>
 
       <div className="card mx-5 mt-8 p-5 text-sm text-muted">
-        <p className="font-semibold text-text">Hisaab · v1 (local)</p>
+        <p className="font-semibold text-text">Divider · v1 (local)</p>
         <p className="mt-1">
           No ads. No daily limits. Your data lives in a SQLite file on this computer
-          (<code className="text-text/80">data/hisaab.db</code>).
+          (<code className="text-text/80">data/divider.db</code>).
         </p>
       </div>
     </main>
