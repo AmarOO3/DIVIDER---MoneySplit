@@ -1,36 +1,75 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Hisaab
 
-## Getting Started
+**Split shared expenses with friends. No ads, no daily limits.**
 
-First, run the development server:
+Hisaab (Hindi for "the accounts") is a mobile-first expense splitter. You add groups, log who paid for what,
+and it works out who owes whom, with the fewest payments needed to settle up.
+
+Version 1 runs locally on one machine with a SQLite database. It's built so the same code can move to the
+cloud (v2) and then become multi-user (v3).
+
+## Features
+
+- **Groups** with members. Friends are just names and don't need accounts.
+- **Five ways to split:** equally, exact amounts, percentages, shares (e.g. 2:1), and itemized bills
+  (who had which dish).
+- **Live preview** while you type: each person's share, plus "₹X left" or "% left" hints.
+- **Simplify debts** (per-group toggle): collapses a web of IOUs into the fewest payments.
+- **Settle up:** record payments made outside the app, with one-tap suggested amounts.
+- **Balances everywhere:** overall total, per group and per friend.
+- Edit and delete expenses and payments.
+- Dark, mobile-first UI with gradient cards, bottom sheets and motion.
+
+## Tech stack
+
+| Layer | Choice |
+|---|---|
+| Framework | Next.js 16 (App Router, Server Components, Server Actions) |
+| Language | TypeScript |
+| Styling | Tailwind CSS v4 |
+| Database | SQLite via `better-sqlite3` |
+| Tests | Vitest |
+
+## Getting started
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # http://localhost:3000
+npm test         # split and balance math tests
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The database is created automatically at `data/hisaab.db` (git-ignored). To use a different path, set
+`HISAAB_DB_PATH`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How the money math works
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+All amounts are stored as **whole paise (integers)**, never floating-point rupees, so totals can't drift.
 
-## Learn More
+- **Splitting** (`src/lib/splits.ts`) uses the *largest remainder method*: everyone gets the floor of their
+  exact share, and leftover paise go to the largest fractional parts. ₹100 split three ways becomes
+  ₹33.34 / ₹33.33 / ₹33.33, with the extra paisa going to whoever paid.
+- **Net balances** (`src/lib/balances.ts`): for each person, what they paid minus their share, adjusted by
+  settle-up payments. The balances always sum to zero.
+- **Simplify debts:** repeatedly match whoever owes the most with whoever is owed the most. This takes at
+  most *n − 1* payments for *n* people.
+- **Pairwise debts** (simplify off): direct "who owes whom" from each expense, netted per pair of people.
 
-To learn more about Next.js, take a look at the following resources:
+## Project structure
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+src/
+  app/                 routes (Home, Groups, Friends, You) and server actions
+    actions.ts         every write: groups, expenses, settlements
+  components/          UI: ExpenseForm, PeoplePicker, Sheet, BottomNav…
+  lib/
+    splits.ts          split algorithms (pure, tested)
+    balances.ts        net, simplified and pairwise debts (pure, tested)
+    db.ts              SQLite connection and schema
+    queries.ts         read models for the screens
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Roadmap
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [x] **v1: local.** Single user on one machine.
+- [ ] **v2: cloud.** Deploy, swap SQLite for hosted Postgres, add a login for the owner.
+- [ ] **v3: friends.** Accounts, invites, and shared access to groups.

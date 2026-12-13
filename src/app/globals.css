@@ -1,26 +1,89 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --color-ink: #09090c;
+  --color-card: #141419;
+  --color-card-2: #1c1c23;
+  --color-line: #272730;
+  --color-text: #f5f5f7;
+  --color-muted: #8d8d99;
+  --color-brand: #ff3b5c;
+  --color-brand-2: #ff7a45;
+  --color-owed: #2ad39b;
+  --color-owe: #ffab4c;
+  --font-sans: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  --animate-rise: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop: pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-sheet: sheet 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.92); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes sheet {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  color-scheme: dark;
+  background: var(--color-ink);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background:
+    radial-gradient(60rem 30rem at 50% -10rem, rgb(255 59 92 / 0.13), transparent 70%),
+    var(--color-ink);
+  color: var(--color-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+@utility card {
+  @apply rounded-3xl border border-line bg-card;
+}
+@utility press {
+  @apply transition-transform duration-150 active:scale-[0.97];
+}
+@utility btn-brand {
+  @apply press inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3.5 font-semibold text-white
+    bg-gradient-to-r from-brand to-brand-2 shadow-[0_10px_30px_-10px_rgb(255_59_92/0.7)]
+    disabled:opacity-50 disabled:shadow-none;
+}
+@utility btn-ghost {
+  @apply press inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-3 font-medium
+    border border-line bg-card-2 text-text;
+}
+@utility field {
+  @apply w-full rounded-2xl border border-line bg-card-2 px-4 py-3.5 text-text outline-none
+    placeholder:text-muted/70 transition-colors focus:border-brand/70 focus:bg-card;
+}
+@utility label {
+  @apply mb-2 block text-xs font-semibold uppercase tracking-[0.14em] text-muted;
+}
+@utility chip {
+  @apply press inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-medium;
+}
+@utility chip-on {
+  @apply border-brand/70 bg-brand/15 text-text;
+}
+@utility chip-off {
+  @apply border-line bg-card-2 text-muted;
+}
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+  opacity: 0.6;
 }
