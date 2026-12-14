@@ -1,12 +1,7 @@
 import { db, one, type Queryable } from "./db";
 import { remapSplit } from "./schema";
 import { computeShares, type SplitInput } from "./splits";
-
-const daysAgo = (n: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toLocaleDateString("en-CA");
-};
+import { daysAgoISO as daysAgo } from "./dates";
 const rs = (rupees: number) => Math.round(rupees * 100);
 
 // People in the demo, by name. "Arjun" is the guest themself.

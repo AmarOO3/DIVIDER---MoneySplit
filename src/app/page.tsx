@@ -3,19 +3,12 @@ import { formatINR } from "@/lib/money";
 import { redirect } from "next/navigation";
 import { getHome } from "@/lib/queries";
 import { requireUser } from "@/lib/session";
+import { greetingFor } from "@/lib/dates";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { DemoBanner } from "@/components/DemoBanner";
 import { Icon } from "@/components/Icon";
 import { ActivityRow } from "@/components/ActivityRow";
 import { Avatar, AvatarStack, EmptyState, NetLabel, SectionTitle } from "@/components/ui";
-
-function greeting() {
-  const h = new Date().getHours();
-  if (h < 5) return "Up late";
-  if (h < 12) return "Good morning";
-  if (h < 17) return "Good afternoon";
-  return "Good evening";
-}
 
 export default async function HomePage() {
   const { userId, profile, isGuest } = await requireUser();
@@ -33,7 +26,7 @@ export default async function HomePage() {
             <span className="inline-block h-1.5 w-1.5 rounded-full bg-brand" /> Divider
           </p>
           <h1 className="mt-1 text-[26px] font-bold leading-tight">
-            {greeting()}
+            {greetingFor()}
             {profile.name !== "You" ? `, ${profile.name.split(" ")[0]}` : ""}
           </h1>
         </div>
