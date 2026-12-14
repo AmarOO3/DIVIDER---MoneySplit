@@ -5,7 +5,7 @@
 Divider is a mobile-first expense splitter. You add groups, log who paid for what,
 and it works out who owes whom, with the fewest payments needed to settle up.
 
-**Live:** https://<your-app>.vercel.app · try the demo, no sign-up needed.
+**Live:** [divider-money-split.vercel.app](https://divider-money-split.vercel.app) · try the demo, no sign-up needed.
 
 ## Features
 
