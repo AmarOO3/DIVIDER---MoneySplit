@@ -17,6 +17,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the welcome screen, auth API, Next internals and static files.
-  matcher: ["/((?!welcome|api/auth|_next/|favicon\\.ico|.*\\.[a-z0-9]+$).*)"],
+  // Everything except the welcome screen, auth API, Next internals, static files and
+  // the link-preview image (crawlers like LinkedIn's and WhatsApp's never have a session).
+  matcher: ["/((?!welcome|api/auth|_next/|opengraph-image|favicon\\.ico|.*\\.[a-z0-9]+$).*)"],
 };

@@ -7,6 +7,15 @@ and it works out who owes whom, with the fewest payments needed to settle up.
 
 **Live:** [divider-money-split.vercel.app](https://divider-money-split.vercel.app) · try the demo, no sign-up needed.
 
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/welcome.png" width="200" alt="Welcome slides: split bills, not friendships"><br><sub>Welcome</sub></td>
+    <td align="center"><img src="docs/screenshots/home.png" width="200" alt="Home: overall balance, what you get back and pay back, balances by friend"><br><sub>Home</sub></td>
+    <td align="center"><img src="docs/screenshots/group.png" width="200" alt="A group: who owes whom, with simplify debts on"><br><sub>Group</sub></td>
+    <td align="center"><img src="docs/screenshots/add-expense.png" width="200" alt="Add an expense: who paid and five ways to split"><br><sub>Add expense</sub></td>
+  </tr>
+</table>
+
 ## Features
 
 - **Onboarding:** four animated intro slides, then sign in with Google, then a quick setup screen.
